@@ -195,8 +195,54 @@ def _sync_active(state: dict) -> None:
         return
 
 
-def load_active() -> dict | None:
-    """Aktiver Task laut Pointer, sonst None. Nie werfen."""
+def _bindings_path() -> Path:
+    return active_pointer().with_name("sessions.json")
+
+
+def bind_session(keys: tuple[str | None, ...] | list[str | None], plan_id: str | None, task_id: str) -> None:
+    """Konversations-/Session-Schluessel an einen Task binden (active.json bleibt Fallback)."""
+    clean = [str(key).strip() for key in keys if key and str(key).strip()]
+    if not clean or not task_id:
+        return
+    path = _bindings_path()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        data = raw if isinstance(raw, dict) else {}
+        for key in clean:
+            data[key] = {"plan_id": plan_id, "task_id": task_id, "at": now_iso()}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except (OSError, json.JSONDecodeError):
+        return
+
+
+def _bound_active(key: str) -> tuple[bool, dict | None]:
+    """(gebunden?, State). Gebunden aber nicht aktiv -> (True, None), kein Pointer-Fallback."""
+    try:
+        data = json.loads(_bindings_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False, None
+    if not isinstance(data, dict) or key not in data:
+        return False, None
+    info = data.get(key)
+    if not isinstance(info, dict):
+        return True, None
+    try:
+        state = load_state(info.get("plan_id"), str(info.get("task_id") or ""))
+    except StageError:
+        return True, None
+    return True, state if state.get("status") == "active" else None
+
+
+def load_active(session_key: str | None = None) -> dict | None:
+    """Aktiver Task: gebunden an session_key, sonst Pointer active.json. Nie werfen."""
+    key = str(session_key or "").strip()
+    if key:
+        bound, state = _bound_active(key)
+        if bound:
+            return state
     ptr = active_pointer()
     try:
         info = json.loads(ptr.read_text(encoding="utf-8"))
@@ -209,6 +255,23 @@ def load_active() -> dict | None:
     except StageError:
         return None
     return state if state.get("status") == "active" else None
+
+
+def active_states() -> list[dict]:
+    """Alle aktiven Tasks (Path-Scoping bei mehreren parallelen Tasks)."""
+    base = data_dir()
+    if not base.exists():
+        return []
+    out: list[dict] = []
+    for path in base.glob("*/*/state.json"):
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            validate_state(state)
+        except (OSError, json.JSONDecodeError, StageError):
+            continue
+        if state.get("status") == "active":
+            out.append(state)
+    return out
 
 
 def advance(state: dict) -> dict:

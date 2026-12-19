@@ -13,6 +13,7 @@ from .gates import collect_diff, git_head, load_config, refresh_stale, run_gate
 from .paths import data_dir, plans_dir, state_path, task_dir
 from .state import (
     StageError,
+    bind_session,
     create_state,
     list_states,
     load_active,
@@ -451,9 +452,28 @@ def stage_tool(args: dict, **kwargs: Any) -> str:
         return _dumps({
             "ok": False, "error": f"Unbekannter op {raw_op!r} (erlaubt: {', '.join(OPS)})",
         })
+    work = dict(args) if isinstance(args, dict) else {}
+    ctx_key = str(kwargs.get("conversation_id") or kwargs.get("session_id") or "").strip()
+    if ctx_key and op != "start" and not str(work.get("task_id") or "").strip():
+        bound = load_active(ctx_key)
+        if bound:
+            work["task_id"] = bound["task_id"]
+            if not work.get("plan_id") and bound.get("plan_id"):
+                work["plan_id"] = bound["plan_id"]
     try:
-        return _dumps(handler(args))
+        result = handler(work)
     except StageError as exc:
         return _dumps({"ok": False, "op": op, "error": str(exc)})
     except Exception as exc:
         return _dumps({"ok": False, "op": op, "error": f"{type(exc).__name__}: {exc}"})
+    if ctx_key and result.get("ok") and op != "status":
+        try:
+            if op == "start":
+                plan_id = result.get("plan_id") or work.get("plan_id")
+                task_id = str(result.get("task_id") or work.get("task_id") or "")
+            else:
+                plan_id, task_id = _resolve_task(work)
+            bind_session((kwargs.get("conversation_id"), kwargs.get("session_id")), plan_id, task_id)
+        except StageError:
+            pass
+    return _dumps(result)

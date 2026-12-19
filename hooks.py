@@ -10,7 +10,7 @@ from typing import Any
 from .brief import banner_text
 from .gates import allowed, load_config
 from .paths import task_dir
-from .state import load_active, now_iso, save_state
+from .state import active_states, load_active, now_iso, save_state
 
 EDIT_TOOLS = frozenset({"patch", "write_file", "code_edit", "delete_file"})
 _PATH_KEYS = ("path", "file_path", "file", "filename", "target_path")
@@ -60,10 +60,14 @@ def _matches_changes(state: dict, changed_paths: Any) -> bool:
     return False
 
 
+def _session_key(kwargs: dict) -> str:
+    return str(kwargs.get("conversation_id") or kwargs.get("session_id") or "").strip()
+
+
 def on_pre_llm_call(**kwargs: Any) -> str | None:
     """Ein-Zeilen-Banner fuer den aktiven Task (<= 80 Token)."""
     try:
-        state = load_active()
+        state = load_active(_session_key(kwargs))
         if not state:
             return None
         if load_config(state.get("repo")).get("strictness") == "off":
@@ -76,7 +80,7 @@ def on_pre_llm_call(**kwargs: Any) -> str | None:
 def on_pre_verify(**kwargs: Any) -> dict | None:
     """Nudge, wenn nach Edits das Gate der gerade offenen Stufe fehlt/rot ist."""
     try:
-        state = load_active()
+        state = load_active(_session_key(kwargs))
         if not state:
             return None
         cfg = load_config(state.get("repo"))
@@ -102,39 +106,58 @@ def on_pre_verify(**kwargs: Any) -> dict | None:
         return None
 
 
+def _candidates(primary: dict | None, include_all: bool = False) -> list[dict]:
+    """Primaeres (gebundenes) State zuerst; mit Pfadangaben zusaetzlich alle aktiven Tasks."""
+    pool = [primary, *active_states()] if include_all else [primary]
+    out: list[dict] = []
+    seen: set[tuple[str | None, str]] = set()
+    for state in pool:
+        if not state:
+            continue
+        ident = (state.get("plan_id"), str(state.get("task_id")))
+        if ident in seen:
+            continue
+        seen.add(ident)
+        out.append(state)
+    return out
+
+
 def on_post_tool_call(**kwargs: Any) -> None:
     """Nach Datei-Edits wird eine vorhandene verify-Evidence stale."""
     try:
         tool = str(kwargs.get("tool_name") or "")
         if tool not in EDIT_TOOLS:
             return None
-        state = load_active()
-        if not state or state.get("stale"):
-            return None
-        if load_config(state.get("repo")).get("strictness") == "off":
-            return None
-        verify = (state.get("gates") or {}).get("verify") or {}
-        if verify.get("status") != "pass":
-            return None
-        # Pfad-Scoping: fremde Edits (anderes Repo/andere Datei) duerfen den Task nicht stale machen.
-        # Ohne Pfadangaben in den Args konservativ markieren (P1-Verhalten).
         paths = _arg_paths(kwargs.get("args"))
-        if paths:
-            repo = state.get("repo") or ""
-            files = state.get("files") or []
-            globs = state.get("globs") or []
-            has_decl = bool(files or globs)
-            relevant = False
-            for raw in paths:
-                rel = _rel_in_repo(repo, raw)
-                if rel is None:
+        for state in _candidates(load_active(_session_key(kwargs)), include_all=bool(paths)):
+            try:
+                if state.get("stale"):
                     continue
-                relevant = relevant or (allowed(rel, files, globs) if has_decl else True)
-            if not relevant:
-                return None
-        state["stale"] = True
-        state["stale_reason"] = f"Datei-Edit via {tool} nach dem verify-Gate"
-        save_state(state)
+                if load_config(state.get("repo")).get("strictness") == "off":
+                    continue
+                verify = (state.get("gates") or {}).get("verify") or {}
+                if verify.get("status") != "pass":
+                    continue
+                # Pfad-Scoping: fremde Edits (anderes Repo/andere Datei) duerfen den Task nicht stale machen.
+                # Ohne Pfadangaben in den Args konservativ markieren (P1-Verhalten).
+                if paths:
+                    repo = state.get("repo") or ""
+                    files = state.get("files") or []
+                    globs = state.get("globs") or []
+                    has_decl = bool(files or globs)
+                    relevant = False
+                    for raw in paths:
+                        rel = _rel_in_repo(repo, raw)
+                        if rel is None:
+                            continue
+                        relevant = relevant or (allowed(rel, files, globs) if has_decl else True)
+                    if not relevant:
+                        continue
+                state["stale"] = True
+                state["stale_reason"] = f"Datei-Edit via {tool} nach dem verify-Gate"
+                save_state(state)
+            except Exception:
+                continue
     except Exception:
         return None
     return None
@@ -158,7 +181,9 @@ def _extract_review(summary: str) -> dict | None:
 def on_subagent_stop(**kwargs: Any) -> None:
     """Review-Antwort eines Subagenten (JSON in child_summary) -> REVIEW.md + state.review."""
     try:
-        state = load_active()
+        state = load_active(
+            str(kwargs.get("parent_session_id") or kwargs.get("session_id") or kwargs.get("conversation_id") or "")
+        )
         if not state or state.get("status") != "active" or state.get("stage") != "review":
             return None
         data = _extract_review(str(kwargs.get("child_summary") or ""))

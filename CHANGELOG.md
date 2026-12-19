@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.4] — 2026-12-19
+
+### Session-Scoping + mehrere aktive Tasks
+Tool-Aufrufe binden `conversation_id`/`session_id` an den Task (`sessions.json` neben `active.json`,
+`bind_session`). Hooks (`pre_llm_call`, `pre_verify`, `post_tool_call`, `subagent_stop`) waehlen darueber den
+Task; `post_tool_call` iteriert zusaetzlich ueber alle aktiven States (`active_states`) und markiert per
+Pfad-Scoping nur den passenden Task stale. Regressionstests: `test_hooks_session_scoped`,
+`test_multi_active_selection`.
+
 ## [0.4.3] — 2026-12-19
 
 ### Default-Task aus active.json + Banner nennt den richtigen naechsten Befehl

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 from stage import hooks
 from stage.paths import active_pointer
 from stage.state import create_state, load_state, save_state
+from stage.tool import stage_tool
 
 
 def _make_active(grade: str = "S", **kw) -> dict:
@@ -28,6 +30,50 @@ def test_pre_llm_call_returns_short_banner():
 
 def test_pre_verify_none_without_task():
     assert hooks.on_pre_verify(changed_paths=["a.py"]) is None
+
+
+def _start_bound(task_id: str, session: tuple[str, str], *, repo: str = "", files=None) -> dict:
+    result = json.loads(stage_tool(
+        {"op": "start", "task_id": task_id, "grade": "S", "repo": repo,
+         "files": list(files or []), "verify": "true"},
+        session_id=session[0], conversation_id=session[1],
+    ))
+    assert result["ok"]
+    state = load_state(None, task_id)
+    state["gates"]["verify"] = {"status": "pass"}
+    save_state(state)
+    return state
+
+
+def test_hooks_session_scoped():
+    _start_bound("ta", ("s1", "c1"))
+    tb = _start_bound("tb", ("s2", "c2"))
+    tb["gates"]["implement"] = {"status": "pass"}
+    save_state(tb)
+    assert "task: ta" in hooks.on_pre_llm_call(session_id="s1")
+    assert "task: tb" in hooks.on_pre_llm_call(session_id="s2")
+    hooks.on_post_tool_call(tool_name="patch", conversation_id="c1", session_id="s1")
+    assert load_state(None, "ta")["stale"] is True
+    assert load_state(None, "tb")["stale"] is False
+    assert hooks.on_pre_verify(session_id="s2", changed_paths=["x"]) is None
+    assert isinstance(hooks.on_pre_verify(session_id="s1", changed_paths=["x"]), dict)
+
+
+def test_multi_active_selection(tmp_path):
+    repo1 = tmp_path / "r1"
+    repo2 = tmp_path / "r2"
+    repo1.mkdir()
+    repo2.mkdir()
+    (repo1 / "a.py").write_text("a\n")
+    (repo2 / "b.py").write_text("b\n")
+    _start_bound("t2", ("s2", "c2"), repo=str(repo2), files=["b.py"])
+    _start_bound("t1", ("s1", "c1"), repo=str(repo1), files=["a.py"])
+    # Pointer zeigt auf t1; ein Edit in repo2 muss t2 stale machen, nicht t1.
+    hooks.on_post_tool_call(
+        tool_name="patch", args={"path": str(repo2 / "b.py")}, session_id="unbekannt"
+    )
+    assert load_state(None, "t2")["stale"] is True
+    assert load_state(None, "t1")["stale"] is False
 
 
 def test_banner_next_command():
