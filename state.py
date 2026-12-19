@@ -68,6 +68,7 @@ def create_state(
         "globs": list(globs or []),
         "verify": verify or "",
         "repo": repo or "",
+        "base_head": None,
         "gates": {},
         "gate_fingerprint": None,
         "stale": False,
@@ -104,6 +105,8 @@ def validate_state(state: Any) -> None:
         raise StageError(f"State ungueltig: stage {state['stage']!r} nicht in stages")
     if not isinstance(state["files"], list) or not isinstance(state["globs"], list):
         raise StageError("State ungueltig: files/globs muessen Listen sein")
+    if state.get("base_head") is not None and not isinstance(state["base_head"], str):
+        raise StageError("State ungueltig: base_head muss String oder null sein")
     if not isinstance(state["gates"], dict):
         raise StageError("State ungueltig: gates ist kein Objekt")
     if not isinstance(state["history"], list):

@@ -1,8 +1,26 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] — 2026-12-19
 
-Doku: README-Abschnitt `Beispiel: Grade L` (6-stufiger L-Ablauf, kein Code).
+### Base-Commit-Tracking (Befund aus der P1-Abnahme)
+`stage(op=start)` merkt sich `base_head` (HEAD beim Start). Gates zaehlen Working-Tree-Aenderungen UND
+Commits seit `base_head` (`git diff base_head..HEAD`): ein Commit vor dem Gate macht `implement`/`release`
+nicht mehr rot („keine Aenderung im Repo"), Evidence bleibt auch nach Commit stabil. States ohne
+`base_head` verhalten sich wie 0.1.x.
+
+### `back` mit Zielstufe + toleranter Verdict-Parser
+`stage(op=back, reason=...)` springt standardmaessig von `review` direkt nach `implement`
+(`target="<stufe>"` erlaubt jede fruehere Stufe); Limit bleibt 2 pro Task. Review-Gate: erste Zeile mit
+`verdict`-Token gewinnt, auch „Verdict (Runde 2): PASS" — Regex `verdict[^\n]{0,40}?(pass|ok|approved|changes|...)`.
+
+### post_tool_call-Hook pfad-gescopet
+`stale` wird nur gesetzt, wenn der Edit einen Pfad im Task-Repo und (falls deklariert) einen deklarierten
+Pfad trifft; Edits in anderen Repos/Task-Ordnern (z. B. fremde Sessions) bleiben folgenlos.
+Ohne Pfadangaben in den Args konservativ (P1-Verhalten).
+
+### Doku
+README-Abschnitt `Beispiel: Grade L` (6-stufiger L-Ablauf); Op-Tabelle um `back`+, `target`, Pfad-Scoping
+und `base_head` ergaenzt. Tests: `tests/test_p2.py` (18 neue Tests).
 
 ## [0.1.1] — 2026-12-19
 

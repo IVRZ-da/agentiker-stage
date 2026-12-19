@@ -3,12 +3,45 @@
 from __future__ import annotations
 
 import fnmatch
+from pathlib import Path
 from typing import Any
 
 from .brief import banner_text
+from .gates import allowed
 from .state import load_active, save_state
 
 EDIT_TOOLS = frozenset({"patch", "write_file", "code_edit", "delete_file"})
+_PATH_KEYS = ("path", "file_path", "file", "filename", "target_path")
+_LIST_PATH_KEYS = ("paths", "files", "file_paths")
+
+
+def _arg_paths(args: Any) -> list[str]:
+    """Pfadangaben aus den Tool-Args (patch/write_file/code_edit ...), leer wenn unbekannt."""
+    if not isinstance(args, dict):
+        return []
+    out: list[str] = []
+    for key in _PATH_KEYS:
+        value = args.get(key)
+        if isinstance(value, str) and value.strip():
+            out.append(value.strip())
+    for key in _LIST_PATH_KEYS:
+        value = args.get(key)
+        if isinstance(value, (list, tuple)):
+            out.extend(str(item).strip() for item in value if str(item).strip())
+    return out
+
+
+def _rel_in_repo(repo: str, path_text: str) -> str | None:
+    """Repo-relativer Pfad oder None, wenn der Pfad ausserhalb des Task-Repos liegt."""
+    if not repo:
+        return None
+    try:
+        cand = Path(path_text)
+        if not cand.is_absolute():
+            cand = Path(repo) / cand
+        return cand.resolve().relative_to(Path(repo).resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
 
 
 def _matches_changes(state: dict, changed_paths: Any) -> bool:
@@ -74,6 +107,22 @@ def on_post_tool_call(**kwargs: Any) -> None:
         verify = (state.get("gates") or {}).get("verify") or {}
         if verify.get("status") != "pass":
             return None
+        # Pfad-Scoping: fremde Edits (anderes Repo/andere Datei) duerfen den Task nicht stale machen.
+        # Ohne Pfadangaben in den Args konservativ markieren (P1-Verhalten).
+        paths = _arg_paths(kwargs.get("args"))
+        if paths:
+            repo = state.get("repo") or ""
+            files = state.get("files") or []
+            globs = state.get("globs") or []
+            has_decl = bool(files or globs)
+            relevant = False
+            for raw in paths:
+                rel = _rel_in_repo(repo, raw)
+                if rel is None:
+                    continue
+                relevant = relevant or (allowed(rel, files, globs) if has_decl else True)
+            if not relevant:
+                return None
         state["stale"] = True
         state["stale_reason"] = f"Datei-Edit via {tool} nach dem verify-Gate"
         save_state(state)

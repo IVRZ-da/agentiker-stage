@@ -16,6 +16,27 @@ GATE_TIMEOUT_S = float(os.environ.get("STAGE_GATE_VERIFY_TIMEOUT", "300"))
 
 REVIEW_PASS_RE = re.compile(r"verdict\s*[:=]?\s*\**\s*(pass|ok|approved)\b", re.IGNORECASE)
 REVIEW_CHANGES_RE = re.compile(r"verdict\s*[:=]?\s*\**\s*(changes|fail|failed|reject)\b", re.IGNORECASE)
+# Tolerant: erste Zeile mit einem verdict-Token gewinnt, auch "Verdict (Runde 2): PASS".
+_VERDICT_LINE_RE = re.compile(
+    r"verdict[^\n]{0,40}?\b(pass|ok|approved|changes|fail|failed|reject)\b", re.IGNORECASE
+)
+_PASS_TOKENS = frozenset({"pass", "ok", "approved"})
+
+
+def parse_verdict(text: str) -> tuple[str | None, str | None]:
+    """(kind, token) aus REVIEW.md — kind ist 'pass', 'changes' oder None."""
+    for line in text.splitlines():
+        match = _VERDICT_LINE_RE.search(line)
+        if match:
+            token = match.group(1).lower()
+            return ("pass" if token in _PASS_TOKENS else "changes"), token
+    match = REVIEW_PASS_RE.search(text)
+    if match:
+        return "pass", match.group(1).lower()
+    match = REVIEW_CHANGES_RE.search(text)
+    if match:
+        return "changes", match.group(1).lower()
+    return None, None
 
 
 def _git(repo: str, args: list[str], timeout: float = 20.0) -> tuple[int, str]:
@@ -30,8 +51,27 @@ def _git(repo: str, args: list[str], timeout: float = 20.0) -> tuple[int, str]:
     return proc.returncode, proc.stdout or ""
 
 
-def changed_paths(repo: str | None) -> list[str]:
-    """Geaenderte/untracked Pfade laut git status --porcelain (repo-relativ)."""
+def git_head(repo: str | None) -> str | None:
+    """Aktueller HEAD-SHA (fuer base_head beim Task-Start), None wenn kein Repo/Commit."""
+    if not repo or not Path(repo).is_dir():
+        return None
+    rc, out = _git(repo, ["rev-parse", "HEAD"])
+    head = out.strip()
+    return head if rc == 0 and head else None
+
+
+def committed_paths(repo: str | None, base_head: str | None) -> list[str]:
+    """Pfade, die seit base_head committet wurden (base_head..HEAD, repo-relativ)."""
+    if not repo or not base_head or not Path(repo).is_dir():
+        return []
+    rc, out = _git(repo, ["diff", "--name-only", f"{base_head}..HEAD"])
+    if rc != 0:
+        return []
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def changed_paths(repo: str | None, base_head: str | None = None) -> list[str]:
+    """Geaenderte Pfade: Working Tree (status --porcelain) + Commits seit base_head."""
     if not repo or not Path(repo).is_dir():
         return []
     rc, out = _git(repo, ["status", "--porcelain"])
@@ -47,6 +87,7 @@ def changed_paths(repo: str | None) -> list[str]:
         rest = rest.strip('"')
         if rest:
             paths.append(rest)
+    paths.extend(committed_paths(repo, base_head))
     return sorted(set(paths))
 
 
@@ -57,7 +98,12 @@ def _file_digest(path: Path) -> str:
         return "missing"
 
 
-def tree_fingerprint(repo: str | None, files: list[str], globs: list[str]) -> str:
+def tree_fingerprint(
+    repo: str | None,
+    files: list[str],
+    globs: list[str],
+    base_head: str | None = None,
+) -> str:
     """Inhalts-Fingerprint der deklarierten + geaenderten Dateien.
 
     Bewusst ohne HEAD-SHA: ein Commit darf die Evidence nicht stale machen.
@@ -65,7 +111,7 @@ def tree_fingerprint(repo: str | None, files: list[str], globs: list[str]) -> st
     repo_dir = Path(repo) if repo else None
     candidates: set[str] = set()
     if repo_dir is not None and repo_dir.is_dir():
-        candidates.update(changed_paths(str(repo_dir)))
+        candidates.update(changed_paths(str(repo_dir), base_head))
         for glob in globs:
             for path in repo_dir.rglob("*"):
                 if path.is_file() and fnmatch.fnmatch(str(path.relative_to(repo_dir)), glob):
@@ -100,7 +146,10 @@ def refresh_stale(state: dict) -> bool:
     if not fingerprint:
         return False
     current = tree_fingerprint(
-        state.get("repo") or "", state.get("files") or [], state.get("globs") or []
+        state.get("repo") or "",
+        state.get("files") or [],
+        state.get("globs") or [],
+        state.get("base_head"),
     )
     if current != fingerprint:
         state["stale"] = True
@@ -125,7 +174,7 @@ def _implement_gate(state: dict) -> tuple[str, str, dict]:
         return "fail", "repo fehlt oder ungueltig (stage op=start repo=...)", {}
     files = state.get("files") or []
     globs = state.get("globs") or []
-    changed = changed_paths(repo)
+    changed = changed_paths(repo, state.get("base_head"))
     if not files and not globs:
         if changed:
             return "pass", "keine Pfad-Beschraenkung deklariert", {"changed": changed[:20]}
@@ -177,12 +226,11 @@ def _review_gate(state: dict) -> tuple[str, str, dict]:
     text = path.read_text(encoding="utf-8", errors="replace")
     if not text.strip():
         return "fail", "REVIEW.md ist leer", {}
-    match = REVIEW_PASS_RE.search(text)
-    if match:
-        return "pass", f"REVIEW verdict {match.group(1).lower()}", {"bytes": len(text)}
-    match = REVIEW_CHANGES_RE.search(text)
-    if match:
-        return "fail", f"REVIEW verdict {match.group(1).lower()}", {"bytes": len(text)}
+    kind, token = parse_verdict(text)
+    if kind == "pass":
+        return "pass", f"REVIEW verdict {token}", {"bytes": len(text)}
+    if kind == "changes":
+        return "fail", f"REVIEW verdict {token}", {"bytes": len(text)}
     return "fail", "REVIEW.md ohne verdict", {"bytes": len(text)}
 
 
@@ -191,7 +239,7 @@ def _release_gate(state: dict) -> tuple[str, str, dict]:
     verify = ((state.get("gates") or {}).get("verify") or {}).get("status")
     if verify != "pass":
         return "fail", "verify-Gate nicht gruen", {}
-    changed = changed_paths(repo)
+    changed = changed_paths(repo, state.get("base_head"))
     if not any(p.endswith("CHANGELOG.md") for p in changed):
         return "fail", "CHANGELOG.md nicht geaendert", {"changed": changed[:20]}
     return "pass", "Release-Belege vorhanden (verify gruen, CHANGELOG geaendert)", {"changed": changed[:20]}
@@ -221,7 +269,10 @@ def run_gate(state: dict) -> dict:
     state.setdefault("gates", {})[stage] = entry
     if status == "pass":
         state["gate_fingerprint"] = tree_fingerprint(
-            state.get("repo") or "", state.get("files") or [], state.get("globs") or []
+            state.get("repo") or "",
+            state.get("files") or [],
+            state.get("globs") or [],
+            state.get("base_head"),
         )
         state["stale"] = False
         state["stale_reason"] = None

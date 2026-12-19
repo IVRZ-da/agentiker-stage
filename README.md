@@ -12,7 +12,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 | `brief` | schreibt `BRIEFING.md` der aktuellen Stufe und gibt den Text zurueck |
 | `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
 | `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done` |
-| `back` | eine Stufe zurueck (`reason` noetig), max 2x pro Task |
+| `back` | eine Stufe zurueck (`reason` noetig), max 2x pro Task; Default `review -> implement`, `target="<stufe>"` fuer jede fruehere Stufe |
 | `status` | alle States (Stufe, Gate, stale) |
 | `abort` | `reason` noetig; Status `aborted` |
 | `handoff` | schreibt `HANDOFF.md` (Stand, letztes Gate, naechster Schritt) |
@@ -29,16 +29,19 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 |---|---|
 | understand | `NOTES.md` vorhanden, nicht leer |
 | design | `DESIGN.md` vorhanden, nicht leer |
-| implement | nur deklarierte `files`/`globs` geaendert, mindestens eine Aenderung |
+| implement | nur deklarierte `files`/`globs` geaendert, mindestens eine Aenderung (Working Tree + Commits seit `base_head`) |
 | verify | `verify`-Command Exit 0; Evidence (cmd, exit, stdout_tail) im State; Datei-Fingerprint |
-| review | `REVIEW.md` mit Verdict `pass` |
+| review | `REVIEW.md` mit Verdict `pass` (erste verdict-Zeile gewinnt, auch `Verdict (Runde 2): PASS`) |
 | release | verify-Gate gruen + `CHANGELOG.md` geaendert |
 
 Nach einem Gate bricht jede Dateiaenderung den Fingerprint: der State wird `stale`, `advance` ist bis
 zum naechsten gruenen Gate blockiert. Hooks (warn-Modus): `pre_llm_call` Banner, `pre_verify` Nudge,
 `post_tool_call` setzt `stale` nach Edits.
 Die Hooks der P1 blocken nichts (kein Veto): der `pre_verify`-Nudge ist durch `agent.max_verify_nudges`
-begrenzt, `post_tool_call` setzt nach Edits nur `stale`.
+begrenzt, `post_tool_call` setzt nach Edits nur `stale`. Seit 0.2.0 ist `post_tool_call` pfad-gescopet:
+`stale` nur bei Edits an deklarierten Pfaden im Task-Repo (ohne Pfadangaben in den Args konservativ).
+Seit 0.2.0 merkt sich `start` den `base_head` (HEAD beim Start); Gates zaehlen Working-Tree-Aenderungen
+UND Commits seit `base_head` — ein Commit vor dem Gate macht `implement`/`release` nicht mehr rot.
 
 ## Beispiel: Grade L
 

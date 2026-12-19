@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .brief import DELIVERABLES, render_brief
-from .gates import refresh_stale, run_gate
+from .gates import git_head, refresh_stale, run_gate
 from .paths import plans_dir, state_path, task_dir
 from .state import (
     StageError,
@@ -46,6 +46,7 @@ STAGE_SCHEMA = {
             "verify": {"type": "string"},
             "repo": {"type": "string"},
             "reason": {"type": "string"},
+            "target": {"type": "string"},
         },
         "required": ["op"],
     },
@@ -114,6 +115,7 @@ def _op_start(args: dict) -> dict:
         task_id, plan_id=plan_id, grade=grade, goal=goal,
         files=files, globs=globs, verify=verify, repo=repo,
     )
+    state["base_head"] = git_head(repo)
     save_state(state)
     _write_brief(state)
     return {
@@ -184,14 +186,24 @@ def _op_back(args: dict) -> dict:
     if state["status"] != "active":
         raise StageError(f"Task ist {state['status']}, kein back moeglich")
     stages = state["stages"]
-    idx = stages.index(state["stage"])
+    current = state["stage"]
+    idx = stages.index(current)
     if idx == 0:
-        raise StageError(f"Stufe {state['stage']!r} ist die erste — kein back")
+        raise StageError(f"Stufe {current!r} ist die erste — kein back")
+    target = str(args.get("target") or "").strip()
+    if target:
+        if target not in stages:
+            raise StageError(f"target {target!r} ist keine Stufe dieses Tasks ({', '.join(stages)})")
+        target_idx = stages.index(target)
+        if target_idx >= idx:
+            raise StageError(f"target {target!r} liegt nicht vor der aktuellen Stufe {current!r}")
+    else:
+        # Default: Review-Findings fuehren zurueck in die Implementierung (verify wird neu durchlaufen)
+        target_idx = stages.index("implement") if current == "review" and "implement" in stages else idx - 1
     backs = int(state.get("backs") or 0)
     if backs >= 2:
         raise StageError("back-Limit erreicht (max 2 pro Task) — Lead entscheidet")
-    prev = stages[idx - 1]
-    current = state["stage"]
+    prev = stages[target_idx]
     state["stage"] = prev
     state["backs"] = backs + 1
     state["gate_fingerprint"] = None
