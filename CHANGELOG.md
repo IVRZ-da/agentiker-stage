@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.9] — 2026-12-19
+
+### verify-Ausfuehrung: Prozessgruppe, Logdatei, Dauer, Timeout pro Aufruf
+`_verify_gate` startet den Command als eigene Prozessgruppe (`start_new_session`), schreibt stdout+stderr
+nach `VERIFY.log` im Task-Ordner, misst `duration_s` und liefert `log`/`duration_s` in der Evidence. Der
+Timeout kommt pro Aufruf aus `STAGE_GATE_VERIFY_TIMEOUT` (Fallback `GATE_TIMEOUT_S`); bei Ablauf wird die
+ganze Prozessgruppe mit SIGKILL beendet. Regressionstests: `test_verify_kills_process_group`,
+`test_verify_writes_log_and_duration`.
+
 ## [0.4.8] — 2026-12-19
 
 ### op `restart` fuer abgebrochene/erledigte Tasks

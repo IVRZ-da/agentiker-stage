@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from conftest import git
 from stage import gates
@@ -177,3 +179,42 @@ def test_collect_diff_includes_untracked(repo):
     digest = gates.collect_diff(str(repo), gates.git_head(str(repo)))
     assert "neu.py" in digest["files"]
     assert "+print('neu')" in digest["diff"]
+
+
+def test_verify_writes_log_and_duration(repo):
+    state = _mk("verify", repo=repo, verify="echo logzeile; echo fehler >&2; exit 0")
+    status, _, evidence = gates.check_gate(state, "verify")
+    assert status == "pass"
+    assert isinstance(evidence["duration_s"], (int, float)) and evidence["duration_s"] >= 0
+    log = Path(evidence["log"])
+    assert log.exists()
+    text = log.read_text(encoding="utf-8")
+    assert "logzeile" in text and "fehler" in text
+    assert "logzeile" in evidence["stdout_tail"]
+
+
+def test_verify_kills_process_group(repo, monkeypatch, tmp_path):
+    import time
+    pidfile = tmp_path / "child.pid"
+    cmd = f"sleep 30 & echo $! > '{pidfile}'; wait"
+    monkeypatch.setenv("STAGE_GATE_VERIFY_TIMEOUT", "0.5")
+    state = _mk("verify", repo=repo, verify=cmd, files=["a.py"], globs=[])
+    started = time.monotonic()
+    status, reason, evidence = gates.check_gate(state, "verify")
+    elapsed = time.monotonic() - started
+    assert status == "fail" and "timeout" in reason
+    assert elapsed < 5, f"timeout hat nicht gegriffen ({elapsed:.1f}s)"
+    assert evidence["exit"] is None
+    assert pidfile.exists()
+    child_pid = int(pidfile.read_text(encoding="utf-8").strip())
+    alive = True
+    for _ in range(50):
+        try:
+            stat = Path(f"/proc/{child_pid}/stat").read_text(encoding="utf-8")
+            alive = ") Z " not in stat
+        except OSError:
+            alive = False
+        if not alive:
+            break
+        time.sleep(0.1)
+    assert not alive, f"Kindprozess {child_pid} lebt noch"

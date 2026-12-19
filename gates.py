@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 from .paths import task_dir
@@ -254,6 +257,19 @@ def _implement_gate(state: dict) -> tuple[str, str, dict]:
     return "pass", f"{len(changed)} geaenderte Datei(en), alle deklariert", {"changed": changed[:20]}
 
 
+def _verify_timeout() -> float:
+    """Timeout pro Aufruf aus STAGE_GATE_VERIFY_TIMEOUT, sonst Modul-Default."""
+    raw = os.environ.get("STAGE_GATE_VERIFY_TIMEOUT")
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return GATE_TIMEOUT_S
+
+
 def _verify_gate(state: dict) -> tuple[str, str, dict]:
     cmd = (state.get("verify") or "").strip()
     if not cmd:
@@ -261,25 +277,53 @@ def _verify_gate(state: dict) -> tuple[str, str, dict]:
     repo = state.get("repo") or ""
     if repo and not Path(repo).is_dir():
         return "fail", f"repo nicht gefunden: {repo}", {}
+    timeout = _verify_timeout()
+    log_path = task_dir(state) / "VERIFY.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    timed_out = False
+    rc: int | None = None
+    with log_path.open("w", encoding="utf-8", errors="replace") as fh:
+        fh.write(f"$ {cmd}\n")
+        fh.flush()
+        try:
+            proc = subprocess.Popen(
+                ["bash", "-o", "pipefail", "-c", cmd],
+                cwd=repo or None, stdout=fh, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                start_new_session=True,
+            )
+        except OSError as exc:
+            duration = round(time.monotonic() - started, 3)
+            return "fail", f"verify nicht startbar: {exc}", {
+                "cmd": cmd, "exit": None, "duration_s": duration,
+                "log": str(log_path), "at": now_iso(),
+            }
+        try:
+            rc = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=5)
+    duration = round(time.monotonic() - started, 3)
     try:
-        proc = subprocess.run(
-            ["bash", "-o", "pipefail", "-c", cmd],
-            cwd=repo or None, capture_output=True, text=True, timeout=GATE_TIMEOUT_S,
-            encoding="utf-8", errors="replace",
-        )
-    except subprocess.TimeoutExpired:
-        return "fail", f"verify timeout ({GATE_TIMEOUT_S:.0f}s)", {"cmd": cmd, "exit": None}
-    except OSError as exc:
-        return "fail", f"verify nicht startbar: {exc}", {"cmd": cmd, "exit": None}
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
     evidence = {
-        "cmd": cmd, "exit": proc.returncode,
-        "stdout_tail": (proc.stdout or "")[-400:],
-        "stderr_tail": (proc.stderr or "")[-400:],
-        "at": now_iso(),
+        "cmd": cmd, "exit": None if timed_out else rc,
+        "stdout_tail": text[-400:], "stderr_tail": "",
+        "duration_s": duration, "log": str(log_path), "at": now_iso(),
     }
-    if proc.returncode == 0:
+    if timed_out:
+        return "fail", f"verify timeout ({timeout:g}s)", evidence
+    if rc == 0:
         return "pass", "verify exit 0", evidence
-    return "fail", f"verify exit {proc.returncode}", evidence
+    return "fail", f"verify exit {rc}", evidence
 
 
 def _review_gate(state: dict) -> tuple[str, str, dict]:
