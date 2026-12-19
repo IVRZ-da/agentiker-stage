@@ -262,6 +262,10 @@ def _op_back(args: dict) -> dict:
     state["stage"] = prev
     state["backs"] = backs + 1
     state["gate_fingerprint"] = None
+    # Gates ab der Zielstufe sind durch die Ruecknahme verbraucht: implement/verify/review muessen neu laufen.
+    gates_state = state.setdefault("gates", {})
+    for later in stages[target_idx:]:
+        gates_state.pop(later, None)
     state["stale"] = False
     state["stale_reason"] = None
     state["history"].append(

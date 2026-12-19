@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1] — 2026-12-19
+
+### `back` leert Gates ab Zielstufe
+`stage(op=back)` verwirft die Gate-Eintraege ab der Zielstufe (implement, verify, review ...). Vorher
+blieben alte `pass`-Eintraege stehen, `advance` sprang ohne neuen Gate-Lauf durch implement und verify.
+Regressionstest: `tests/test_p2.py::test_back_resets_gates`.
+
 ## [0.4.0] — 2026-12-19
 
 ### Repo-Config `.stage.json` + strictness

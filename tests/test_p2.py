@@ -116,6 +116,31 @@ def test_back_from_review_defaults_to_implement(repo):
     assert back["ok"] and back["stage"] == "implement" and back["backs"] == 1
 
 
+def test_back_resets_gates(repo):
+    call(op="start", task_id="t1", grade="M", repo=str(repo), files=["a.py"], verify="true")
+    tdir = task_dir(load_state(None, "t1"))
+    (tdir / "NOTES.md").write_text("n\n")
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    call(op="advance", task_id="t1")
+    (repo / "a.py").write_text("print('x')\n")
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    call(op="advance", task_id="t1")
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    call(op="advance", task_id="t1")
+    (tdir / "REVIEW.md").write_text("## Verdict: changes\n")
+    assert call(op="gate", task_id="t1")["status"] == "fail"
+    back = call(op="back", task_id="t1", reason="review finding")
+    assert back["ok"] and back["stage"] == "implement"
+    state = load_state(None, "t1")
+    assert "implement" not in state["gates"]
+    assert "verify" not in state["gates"]
+    assert "review" not in state["gates"]
+    blocked = call(op="advance", task_id="t1")
+    assert blocked["ok"] is False and "Gate" in blocked["error"]
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    assert call(op="advance", task_id="t1")["stage"] == "verify"
+
+
 def test_back_with_explicit_target_and_invalid_targets(repo):
     call(op="start", task_id="t1", grade="L", repo=str(repo), files=[], verify="true")
     (task_dir(load_state(None, "t1")) / "NOTES.md").write_text("n\n")
