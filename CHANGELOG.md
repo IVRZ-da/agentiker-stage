@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.12] — 2026-12-19
+
+### Companion-Skill, .stage.json, Schema-Text, Testluecken
+`skills/SKILL.md` (Kurzanleitung), `.stage.json` im Repo (strictness, verify, skip_paths) und
+aktualisierte Schema-Beschreibung. Tests fuer `register()` (Tool + alle vier Hooks) und die Config:
+`test_register_registers_all_hooks`, `test_stage_json_valid`.
+
 ## [0.4.11] — 2026-12-19
 
 ### start meldet unbekannten Plan-Task, Fingerprint skippt Build-Dirs, History normalisiert

@@ -1,0 +1,11 @@
+{
+  "strictness": "warn",
+  "verify": "env -u PYTHONPATH /home/jo/.hermes/hermes-agent/venv/bin/python3 -m pytest tests -q --no-cov",
+  "skip_paths": [
+    ".stage.json",
+    ".gitignore",
+    ".pytest_cache/**",
+    "__pycache__/**",
+    "tests/__pycache__/**"
+  ]
+}

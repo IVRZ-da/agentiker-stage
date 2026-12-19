@@ -1,0 +1,44 @@
+"""P5: Registrierung, Repo-Config .stage.json, Companion-Skill."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_register_registers_all_hooks():
+    import stage as stage_pkg
+
+    class Ctx:
+        def __init__(self) -> None:
+            self.tools: dict = {}
+            self.hooks: dict = {}
+
+        def register_tool(self, name, toolset, schema, handler, description=""):
+            self.tools[name] = {"toolset": toolset, "schema": schema, "handler": handler}
+
+        def register_hook(self, name, fn):
+            self.hooks[name] = fn
+
+    ctx = Ctx()
+    stage_pkg.register(ctx)
+    assert set(ctx.tools) == {"stage"}
+    tool = ctx.tools["stage"]
+    assert tool["toolset"] == "stage"
+    assert tool["schema"]["name"] == "stage"
+    assert callable(tool["handler"])
+    assert set(ctx.hooks) == {
+        "pre_llm_call", "pre_verify", "post_tool_call", "subagent_stop",
+    }
+    assert all(callable(fn) for fn in ctx.hooks.values())
+
+
+def test_stage_json_valid():
+    data = json.loads((ROOT / ".stage.json").read_text(encoding="utf-8"))
+    assert set(data) <= {"strictness", "grade", "verify", "skip_paths"}
+    assert data.get("strictness") in ("off", "warn", "enforce")
+    assert isinstance(data.get("skip_paths", []), list)
+    assert ".stage.json" in data["skip_paths"]
+    assert (ROOT / "skills" / "SKILL.md").is_file()

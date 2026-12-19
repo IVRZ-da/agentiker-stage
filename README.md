@@ -91,3 +91,5 @@ und Fingerprints laufen im Worktree — fremde Aenderungen im Haupt-Repo stoeren
 ```
 env -u PYTHONPATH ~/.hermes/hermes-agent/venv/bin/python3 -m pytest tests -q --no-cov
 ```
+
+Kurzanleitung fuer Agenten: `skills/SKILL.md`. Dogfooding-Config im Repo: `.stage.json` (skip_paths, verify).

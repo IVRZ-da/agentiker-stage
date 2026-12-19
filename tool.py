@@ -42,7 +42,8 @@ STAGE_SCHEMA = {
     "description": (
         "Stage-Gate fuer Code-Aufgaben: Stufen-State-Machine mit ausfuehrbaren Gates "
         "(verify, Pfad-Ownership, stale) und Briefing. Ops: start/current/brief/gate/"
-        "advance/back/review/lesson/status/abort/handoff/cleanup/restart. worktree=true legt ein eigenes git worktree an."
+        "advance/back/review/lesson/status/abort/handoff/cleanup/restart; status filtert per "
+        "status=active|done|aborted und plan_id; worktree=true legt ein eigenes git worktree an."
     ),
     "parameters": {
         "type": "object",
