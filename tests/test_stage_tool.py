@@ -147,6 +147,32 @@ def test_history_entries_normalized(repo):
     assert forced_entries and forced_entries[-1]["reason"] == "hotfix"
 
 
+def test_next_op_gate_pass_suggests_advance(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    first = call(op="next", task_id="t1")
+    assert first["ok"] and first["next_op"] == "gate"
+    assert first["next"] == "stage op=gate task_id=t1"
+    call(op="gate", task_id="t1")
+    second = call(op="next", task_id="t1")
+    assert second["next_op"] == "advance"
+    assert second["next"] == "stage op=advance task_id=t1"
+    assert "Diff" in second["deliverable"]
+
+
+def test_advance_returns_deliverable_next(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    call(op="gate", task_id="t1")
+    advanced = call(op="advance", task_id="t1")
+    assert advanced["deliverable"].startswith("EVIDENCE")
+    assert advanced["next"].startswith("stage op=gate task_id=t1")
+    assert advanced["next_op"] == "gate"
+    back = call(op="back", task_id="t1", reason="verify")
+    assert back["ok"] and back["stage"] == "implement"
+    assert back["deliverable"].startswith("Diff") and back["next_op"] == "gate"
+
+
 def test_abort_requires_reason_and_sets_status():
     call(op="start", task_id="t1", grade="S")
     failed = call(op="abort", task_id="t1")

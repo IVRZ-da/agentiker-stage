@@ -33,7 +33,7 @@ from .state import (
 )
 
 OPS = (
-    "start", "current", "brief", "gate", "advance", "back", "review", "lesson",
+    "start", "current", "next", "brief", "gate", "advance", "back", "review", "lesson",
     "status", "abort", "handoff", "cleanup", "restart",
 )
 
@@ -41,7 +41,7 @@ STAGE_SCHEMA = {
     "name": "stage",
     "description": (
         "Stage-Gate fuer Code-Aufgaben: Stufen-State-Machine mit ausfuehrbaren Gates "
-        "(verify, Pfad-Ownership, stale) und Briefing. Ops: start/current/brief/gate/"
+        "(verify, Pfad-Ownership, stale) und Briefing. Ops: start/current/next/brief/gate/"
         "advance/back/review/lesson/status/abort/handoff/cleanup/restart; status filtert per "
         "status=active|done|aborted und plan_id; worktree=true legt ein eigenes git worktree an."
     ),
@@ -192,20 +192,56 @@ def _op_start(args: dict) -> dict:
     }
 
 
+def _next_hint(state: dict) -> dict:
+    """Naechster Schritt fuer die aktuelle Stufe (gate vs. advance) + Deliverable."""
+    gate = ((state.get("gates") or {}).get(state["stage"]) or {}).get("status") or "offen"
+    deliverable = DELIVERABLES.get(state["stage"], "-")
+    if state.get("status") != "active":
+        return {
+            "gate": gate, "deliverable": deliverable, "next_op": state.get("status") or "done",
+            "next": f"kein Schritt — Task ist {state.get('status')}",
+        }
+    if gate == "pass" and not state.get("stale"):
+        return {
+            "gate": gate, "deliverable": deliverable, "next_op": "advance",
+            "next": f"stage op=advance task_id={state['task_id']}",
+        }
+    return {
+        "gate": gate, "deliverable": deliverable, "next_op": "gate",
+        "next": f"stage op=gate task_id={state['task_id']}",
+    }
+
+
 def _op_current(args: dict) -> dict:
     state = load_state(*_resolve_task(args))
     if refresh_stale(state):
         save_state(state)
-    gate = (state.get("gates") or {}).get(state["stage"]) or {}
+    hint = _next_hint(state)
     return {
         "ok": True, "op": "current", "task_id": state["task_id"],
         "plan_id": state.get("plan_id"), "grade": state["grade"],
         "stage": state["stage"], "stages": state["stages"], "status": state["status"],
-        "gate": gate.get("status", "offen"),
+        "gate": hint["gate"] if hint["gate"] != "offen" else "offen",
         "stale": bool(state.get("stale")),
-        "deliverable": DELIVERABLES.get(state["stage"], "-"),
-        "next": "stage op=gate" if state["status"] == "active" else state["status"],
+        "deliverable": hint["deliverable"],
+        "next": hint["next"] if state["status"] == "active" else state["status"],
+        "next_op": hint["next_op"],
     }
+
+
+def _op_next(args: dict) -> dict:
+    """Ein Call: aktuellen Gate-Stand pruefen und den naechsten Schritt liefern."""
+
+    def read(state: dict) -> dict:
+        refresh_stale(state)
+        hint = _next_hint(state)
+        return {
+            "task_id": state["task_id"], "stage": state["stage"], "status": state["status"],
+            "stale": bool(state.get("stale")), **hint,
+        }
+
+    info = update_state(*_resolve_task(args), mutate=read)
+    return {"ok": True, "op": "next", **info}
 
 
 def _op_brief(args: dict) -> dict:
@@ -255,10 +291,12 @@ def _op_advance(args: dict) -> dict:
     state, forced = update_state(*_resolve_task(args), mutate=mutate)
     if state["status"] == "active":
         _write_brief(state)
+    hint = _next_hint(state)
     return {
         "ok": True, "op": "advance", "task_id": state["task_id"],
         "stage": state["stage"], "status": state["status"], "stages": state["stages"],
-        "forced": forced,
+        "forced": forced, "deliverable": hint["deliverable"], "next": hint["next"],
+        "next_op": hint["next_op"],
     }
 
 
@@ -306,9 +344,11 @@ def _op_back(args: dict) -> dict:
     result = update_state(*_resolve_task(args), mutate=mutate)
     state = load_state(*_resolve_task(args))
     _write_brief(state)
+    hint = _next_hint(state)
     return {
         "ok": True, "op": "back", "task_id": result["task_id"],
         "stage": result["stage"], "backs": result["backs"], "reason": reason,
+        "deliverable": hint["deliverable"], "next": hint["next"], "next_op": hint["next_op"],
     }
 
 
@@ -526,6 +566,7 @@ def _op_restart(args: dict) -> dict:
 _HANDLERS: dict[str, Any] = {
     "start": _op_start,
     "current": _op_current,
+    "next": _op_next,
     "brief": _op_brief,
     "gate": _op_gate,
     "advance": _op_advance,

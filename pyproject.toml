@@ -9,7 +9,7 @@ packages = []
 
 [project]
 name = "agentiker-stage"
-version = "0.4.12"
+version = "0.4.13"
 description = "Stage-Gate Single-Agent Plugin for Hermes Agent"
 requires-python = ">=3.11"
 dependencies = []

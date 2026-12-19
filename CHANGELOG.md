@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.13] — 2026-12-19
+
+### op `next` + deliverable/next in advance/back
+`stage(op=next)` liefert in einem Call Gate-Stand, `deliverable`, `next_op` (`gate`/`advance`) und den
+konkreten `next`-Befehl (mit `task_id`). `advance` und `back` geben zusaetzlich `deliverable`, `next` und
+`next_op` zurueck; `current` nutzt denselben `_next_hint`. Regressionstests:
+`test_next_op_gate_pass_suggests_advance`, `test_advance_returns_deliverable_next`.
+
 ## [0.4.12] — 2026-12-19
 
 ### Companion-Skill, .stage.json, Schema-Text, Testluecken

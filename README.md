@@ -9,6 +9,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 |---|---|
 | `start` | Task-Stae gegen Grade anlegen: `task_id`, optional `plan_id` (liest Repo/Pfade/verify aus der Plan-JSON), `grade` S/M/L, `files`, `globs`, `verify`, `goal`, `repo`; `worktree=true` = eigenes git worktree + Branch `stage/<task_id>` |
 | `current` | kompakter Stand: Stufe, Gate, stale, Deliverable, naechster Schritt |
+| `next` | prueft den Gate-Stand und liefert `next_op` (`gate`/`advance`), `deliverable` und `next`-Befehl |
 | `brief` | schreibt `BRIEFING.md` der aktuellen Stufe und gibt den Text zurueck |
 | `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
 | `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done`; `force_reason="..."` erzwingt und loggt (`forced: true`) |
