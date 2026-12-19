@@ -12,6 +12,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 | `brief` | schreibt `BRIEFING.md` der aktuellen Stufe und gibt den Text zurueck |
 | `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
 | `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done` |
+| `back` | eine Stufe zurueck (`reason` noetig), max 2x pro Task |
 | `status` | alle States (Stufe, Gate, stale) |
 | `abort` | `reason` noetig; Status `aborted` |
 | `handoff` | schreibt `HANDOFF.md` (Stand, letztes Gate, naechster Schritt) |

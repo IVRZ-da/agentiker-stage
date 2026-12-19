@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.1] — 2026-12-19
+
+### `stage` op `back` (Befund aus dem P1-Abnahmelauf)
+
+Beim M-Task meldete das Review-Gate `verdict: changes` (Finding high: der neue Test war tautologisch) —
+die Stufe blieb danach auf `review` stehen, weil es keinen Rueckweg gab. Neu:
+`stage(op="back", reason="...")` setzt die Stufe um eins zurueck (`review -> implement`), max. 2x pro Task
+(`backs` im State, `history`-Eintrag mit Grund). Tests in `tests/test_stage_tool.py`.
+
 ## [0.1.0] — 2026-12-19
 
 ### P1 — Plugin-Kern

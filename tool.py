@@ -24,7 +24,7 @@ from .state import (
     advance as advance_state,
 )
 
-OPS = ("start", "current", "brief", "gate", "advance", "status", "abort", "handoff")
+OPS = ("start", "current", "brief", "gate", "advance", "back", "status", "abort", "handoff")
 
 STAGE_SCHEMA = {
     "name": "stage",
@@ -175,6 +175,39 @@ def _op_advance(args: dict) -> dict:
     }
 
 
+def _op_back(args: dict) -> dict:
+    """Stufe um eins zurueck (Review-Finding, rotes Gate) — max 2x pro Task."""
+    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    reason = str(args.get("reason") or "").strip()
+    if not reason:
+        raise StageError("reason fehlt fuer back")
+    if state["status"] != "active":
+        raise StageError(f"Task ist {state['status']}, kein back moeglich")
+    stages = state["stages"]
+    idx = stages.index(state["stage"])
+    if idx == 0:
+        raise StageError(f"Stufe {state['stage']!r} ist die erste — kein back")
+    backs = int(state.get("backs") or 0)
+    if backs >= 2:
+        raise StageError("back-Limit erreicht (max 2 pro Task) — Lead entscheidet")
+    prev = stages[idx - 1]
+    current = state["stage"]
+    state["stage"] = prev
+    state["backs"] = backs + 1
+    state["gate_fingerprint"] = None
+    state["stale"] = False
+    state["stale_reason"] = None
+    state["history"].append(
+        {"from": current, "to": prev, "by": "back", "at": now_iso(), "reason": reason}
+    )
+    save_state(state)
+    _write_brief(state)
+    return {
+        "ok": True, "op": "back", "task_id": state["task_id"],
+        "stage": prev, "backs": backs + 1, "reason": reason,
+    }
+
+
 def _op_status(args: dict) -> dict:
     tasks = []
     for state in list_states():
@@ -226,6 +259,7 @@ _HANDLERS: dict[str, Any] = {
     "brief": _op_brief,
     "gate": _op_gate,
     "advance": _op_advance,
+    "back": _op_back,
     "status": _op_status,
     "abort": _op_abort,
     "handoff": _op_handoff,

@@ -127,6 +127,32 @@ def test_missing_task_returns_error():
     assert result["ok"] is False and "Kein Stage-State" in result["error"]
 
 
+def test_back_moves_stage_and_requires_reason(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    assert call(op="advance", task_id="t1")["stage"] == "verify"
+    missing = call(op="back", task_id="t1")
+    assert missing["ok"] is False and "reason" in missing["error"]
+    result = call(op="back", task_id="t1", reason="verify rot")
+    assert result["ok"] and result["stage"] == "implement" and result["backs"] == 1
+    first = call(op="back", task_id="t1", reason="nochmal")
+    assert first["ok"] is False and "erste" in first["error"]
+
+
+def test_back_limit_two(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    for index in range(2):
+        assert call(op="gate", task_id="t1")["status"] == "pass"
+        call(op="advance", task_id="t1")
+        assert call(op="back", task_id="t1", reason=f"r{index}")["ok"] is True
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    third = call(op="back", task_id="t1", reason="r2")
+    assert third["ok"] is False and "Limit" in third["error"]
+
+
 def test_gate_on_done_task_returns_error(repo):
     call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
     (repo / "a.py").write_text("print('x')\n")
