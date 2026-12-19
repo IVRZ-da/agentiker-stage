@@ -345,6 +345,35 @@ def active_states() -> list[dict]:
     return out
 
 
+def status_metrics(states: list[dict]) -> dict:
+    """Summen fuer op=status: Status-Verteilung, Gates, backs, forced, stale, reviews."""
+    metrics = {
+        "tasks": len(states), "active": 0, "done": 0, "aborted": 0,
+        "backs": 0, "forced": 0, "stale": 0,
+        "gates_pass": 0, "gates_fail": 0, "review_changes": 0,
+    }
+    for state in states:
+        status = state.get("status")
+        if status in ("active", "done", "aborted"):
+            metrics[status] += 1
+        metrics["backs"] += int(state.get("backs") or 0)
+        if state.get("stale"):
+            metrics["stale"] += 1
+        for entry in (state.get("gates") or {}).values():
+            gate_status = (entry or {}).get("status") if isinstance(entry, dict) else None
+            if gate_status == "pass":
+                metrics["gates_pass"] += 1
+            elif gate_status == "fail":
+                metrics["gates_fail"] += 1
+        review = state.get("review") or {}
+        if isinstance(review, dict) and review.get("verdict") == "changes":
+            metrics["review_changes"] += 1
+        for item in state.get("history") or []:
+            if isinstance(item, dict) and item.get("by") == "force":
+                metrics["forced"] += 1
+    return metrics
+
+
 def advance(state: dict) -> dict:
     """Naechste Stufe — nur bei gruenem Gate und nicht stale."""
     if state["status"] != "active":

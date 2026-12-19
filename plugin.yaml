@@ -1,5 +1,5 @@
 name: agentiker-stage
-version: "0.4.13"
+version: "0.4.14"
 description: "Stage-Gate Single-Agent: Stufen-State-Machine mit erzwungenen Gates (verify, Pfad-Ownership, stale), Briefing, Evidence und warn-Hooks."
 author: agentiker
 license: MIT

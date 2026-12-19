@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.14] — 2026-12-19
+
+### plan_follow-Bruecke (Plan-Task -> Grade) + Metrics in `status`
+Bei `start(plan_id=...)` ohne explizite Grade leitet `_grade_from_plan_task` die Grade aus `kind` und
+`review_profile` ab (full/release/deploy -> L, Bugfix/Feature/Test/Profile -> M, sonst S); Antwort enthaelt
+`grade_source`. `stage(op=status)` liefert `metrics` ueber die gefilterte Auswahl (Status-Verteilung, Gates
+pass/fail, backs, forced, stale, review_changes). Regressionstests: `test_start_from_plan_maps_grade`,
+`test_status_counts_metrics`.
+
 ## [0.4.13] — 2026-12-19
 
 ### op `next` + deliverable/next in advance/back

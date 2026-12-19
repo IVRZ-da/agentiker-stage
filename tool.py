@@ -22,6 +22,7 @@ from .state import (
     load_state,
     now_iso,
     save_state,
+    status_metrics,
     update_state,
     validate_ids,
 )
@@ -139,6 +140,19 @@ def _prepare_worktree(task_id: str, plan_id: str | None, repo: str) -> tuple[str
     return str(path), head, branch
 
 
+def _grade_from_plan_task(task: dict) -> str:
+    """Plan-Task -> Grade: full/release/deploy/infrastructure=L, Bugfix/Feature/Profile=M, sonst S."""
+    kind = str(task.get("kind") or "").strip().lower()
+    profile = str(task.get("review_profile") or "none").strip().lower()
+    if profile == "full" or kind in ("release", "deploy", "infrastructure"):
+        return "L"
+    if profile in ("unit-test", "api-route", "ui-component", "security") or kind in (
+        "feature", "fix", "bugfix", "refactor", "refactoring", "code", "implementation", "test", "testing",
+    ):
+        return "M"
+    return "S"
+
+
 def _op_start(args: dict) -> dict:
     task_id = str(args.get("task_id") or "").strip()
     if not task_id:
@@ -150,18 +164,28 @@ def _op_start(args: dict) -> dict:
     verify = args.get("verify") or ""
     repo = args.get("repo") or ""
     goal = args.get("goal") or ""
+    plan_grade = ""
     if plan_id:
         plan = _load_plan(str(plan_id))
         repo = repo or plan.get("repo") or ""
         task = _plan_task(plan, task_id)
         if task is None:
             raise StageError(f"Task {task_id!r} nicht im Plan {plan_id!r} gefunden")
+        plan_grade = _grade_from_plan_task(task)
         if not files and not globs:
             files = list(task.get("files") or [])
         verify = verify or (task.get("verify") or "")
         goal = goal or (task.get("name") or "")
     cfg = load_config(repo)
-    grade = str(grade or cfg.get("grade") or "M").upper()
+    if grade:
+        grade_source = "arg"
+    elif cfg.get("grade"):
+        grade_source = "config"
+    elif plan_grade:
+        grade_source = "plan"
+    else:
+        grade_source = "default"
+    grade = str(grade or cfg.get("grade") or plan_grade or "M").upper()
     verify = verify or str(cfg.get("verify") or "")
     if state_path(plan_id, task_id).exists():
         raise StageError(f"State existiert bereits fuer {task_id!r} — stage op=status/abort")
@@ -185,7 +209,8 @@ def _op_start(args: dict) -> dict:
     _write_brief(state)
     return {
         "ok": True, "op": "start", "task_id": task_id, "plan_id": plan_id,
-        "grade": grade, "stage": state["stage"], "stages": state["stages"],
+        "grade": grade, "grade_source": grade_source,
+        "stage": state["stage"], "stages": state["stages"],
         "repo": repo, "worktree": worktree,
         "deliverable": DELIVERABLES.get(state["stage"], "-"),
         "brief": str(task_dir(state) / "BRIEFING.md"),
@@ -450,12 +475,14 @@ def _op_status(args: dict) -> dict:
     wanted = str(args.get("status") or "").strip()
     plan_filter = str(args.get("plan_id") or "").strip() or None
     tasks = []
+    selected: list[dict] = []
     for state in list_states():
         if wanted and state.get("status") != wanted:
             continue
         if plan_filter and (state.get("plan_id") or "") != plan_filter:
             continue
         gate = (state.get("gates") or {}).get(state["stage"]) or {}
+        selected.append(state)
         tasks.append({
             "task_id": state["task_id"], "plan_id": state.get("plan_id"),
             "grade": state.get("grade"), "stage": state["stage"],
@@ -464,7 +491,8 @@ def _op_status(args: dict) -> dict:
         })
     return {
         "ok": True, "op": "status", "count": len(tasks),
-        "filter": wanted or None, "plan_id": plan_filter, "tasks": tasks,
+        "filter": wanted or None, "plan_id": plan_filter,
+        "metrics": status_metrics(selected), "tasks": tasks,
     }
 
 

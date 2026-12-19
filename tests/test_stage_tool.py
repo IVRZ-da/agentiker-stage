@@ -85,6 +85,32 @@ def test_start_unknown_plan_task_error(repo):
     assert result["ok"] is False and "nicht im Plan" in result["error"]
 
 
+def test_start_from_plan_maps_grade(repo):
+    folder = plans_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    tasks = {
+        "a": {"id": "a", "name": "Docs", "files": ["a.py"], "verify": "true",
+              "kind": "docs", "review_profile": "none"},
+        "b": {"id": "b", "name": "Bugfix", "files": ["a.py"], "verify": "true",
+              "kind": "bugfix", "review_profile": "unit-test"},
+        "c": {"id": "c", "name": "Full", "files": ["a.py"], "verify": "true",
+              "review_profile": "full"},
+        "d": {"id": "d", "name": "Docs2", "files": ["a.py"], "verify": "true",
+              "kind": "docs", "review_profile": "none"},
+    }
+    (folder / "pf.json").write_text(json.dumps({
+        "plan_id": "pf", "repo": str(repo), "tasks": tasks,
+    }), encoding="utf-8")
+    small = call(op="start", task_id="a", plan_id="pf")
+    assert small["grade"] == "S" and small["grade_source"] == "plan"
+    medium = call(op="start", task_id="b", plan_id="pf")
+    assert medium["grade"] == "M"
+    large = call(op="start", task_id="c", plan_id="pf")
+    assert large["grade"] == "L"
+    explicit = call(op="start", task_id="d", plan_id="pf", grade="M")
+    assert explicit["grade"] == "M" and explicit["grade_source"] == "arg"
+
+
 def test_start_twice_errors():
     call(op="start", task_id="t1", grade="S")
     result = call(op="start", task_id="t1", grade="S")
@@ -127,6 +153,27 @@ def test_status_filter():
     aborted = call(op="status", status="aborted")
     assert aborted["count"] == 1 and aborted["tasks"][0]["task_id"] == "t2"
     assert call(op="status")["count"] == 2
+
+
+def test_status_counts_metrics(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    call(op="start", task_id="t2", grade="S", repo=str(repo), files=["a.py"], verify="false")
+    (repo / "a.py").write_text("print('y')\n")
+    call(op="gate", task_id="t2")
+    call(op="advance", task_id="t2")
+    assert call(op="gate", task_id="t2")["status"] == "fail"
+    call(op="abort", task_id="t2", reason="rot")
+    result = call(op="status")
+    metrics = result["metrics"]
+    assert metrics["tasks"] == 2 and metrics["done"] == 1 and metrics["aborted"] == 1
+    assert metrics["gates_pass"] == 3 and metrics["gates_fail"] == 1
+    filtered = call(op="status", status="done")
+    assert filtered["metrics"]["tasks"] == 1 and filtered["metrics"]["done"] == 1
 
 
 def test_history_entries_normalized(repo):

@@ -7,14 +7,14 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 
 | op | Wirkung |
 |---|---|
-| `start` | Task-Stae gegen Grade anlegen: `task_id`, optional `plan_id` (liest Repo/Pfade/verify aus der Plan-JSON), `grade` S/M/L, `files`, `globs`, `verify`, `goal`, `repo`; `worktree=true` = eigenes git worktree + Branch `stage/<task_id>` |
+| `start` | Task-State gegen Grade anlegen: `task_id`, optional `plan_id` (liest Repo/Pfade/verify und leitet die Grade aus `kind`/`review_profile` ab: full/release/deploy -> L, Bugfix/Feature/Test/Profile -> M, sonst S), `grade` S/M/L, `files`, `globs`, `verify`, `goal`, `repo`; `worktree=true` = eigenes git worktree + Branch `stage/<task_id>` |
 | `current` | kompakter Stand: Stufe, Gate, stale, Deliverable, naechster Schritt |
 | `next` | prueft den Gate-Stand und liefert `next_op` (`gate`/`advance`), `deliverable` und `next`-Befehl |
 | `brief` | schreibt `BRIEFING.md` der aktuellen Stufe und gibt den Text zurueck |
 | `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
 | `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done`; `force_reason="..."` erzwingt und loggt (`forced: true`) |
 | `back` | eine Stufe zurueck (`reason` noetig), max 2x pro Task; Default `review -> implement`, `target="<stufe>"` fuer jede fruehere Stufe |
-| `status` | alle States (Stufe, Gate, stale); optional `status=active|done|aborted`, `plan_id=...` filtern |
+| `status` | alle States (Stufe, Gate, stale) + `metrics` (Status-Verteilung, Gates, backs, forced, stale); optional `status=active|done|aborted`, `plan_id=...` filtern |
 | `abort` | `reason` noetig; Status `aborted` |
 | `review` | erzeugt Delegate-Payload fuer Clean-Context-Review: `delegate_block` (tool_call-Block) + `REVIEW_PROMPT.md` |
 | `lesson` | Findings high/medium aus `REVIEW.md` -> `LESSON.md` + `skill_patch`-Text |
