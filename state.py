@@ -5,6 +5,8 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import threading
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -80,7 +82,7 @@ def validate_ids(plan_id: str | None = None, task_id: str | None = None) -> None
         if value is None or value == "":
             continue
         text = str(value)
-        if text in (".", "..") or any(ch in text for ch in ("/", "\\", "\x00")):
+        if not text.strip() or text in (".", "..") or any(ch in text for ch in ("/", "\\", "\x00")):
             raise StageError(f"ungueltige {label}: {text!r}")
 
 
@@ -170,12 +172,16 @@ def _locked(path: Path):
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+def _tmp_suffix() -> str:
+    return f"{os.getpid()}.{threading.get_ident()}.{time.monotonic_ns()}"
+
+
 def _write_unlocked(state: dict) -> Path:
     """Atomarer Write im bereits gehaltenen Task-Lock."""
     normalize_history(state)
     state["updated_at"] = now_iso()
     path = state_path(state.get("plan_id"), state["task_id"])
-    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    tmp = path.with_name(f"{path.name}.tmp.{_tmp_suffix()}")
     tmp.write_text(
         json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -203,6 +209,8 @@ def update_state(plan_id: str | None, task_id: str, mutate):
     with _locked(path):
         state = load_state(plan_id, task_id)
         result = mutate(state)
+        if result is False:          # Sentinel: nichts zu aendern, kein Write
+            return result
         validate_state(state)
         _write_unlocked(state)
     _sync_active(state)
@@ -210,6 +218,7 @@ def update_state(plan_id: str | None, task_id: str, mutate):
 
 
 def load_state(plan_id: str | None, task_id: str) -> dict:
+    validate_ids(plan_id, task_id)
     path = state_path(plan_id, task_id)
     if not path.exists():
         scope = f" (plan {plan_id})" if plan_id else ""
@@ -223,7 +232,7 @@ def load_state(plan_id: str | None, task_id: str) -> dict:
     return state
 
 
-def list_states(limit: int = 50) -> list[dict]:
+def list_states(limit: int | None = 50) -> list[dict]:
     base = data_dir()
     if not base.exists():
         return []
@@ -231,7 +240,9 @@ def list_states(limit: int = 50) -> list[dict]:
         base.glob("*/*/state.json"),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
-    )[:limit]
+    )
+    if limit is not None:
+        paths = paths[:limit]
     out: list[dict] = []
     for path in paths:
         try:
@@ -247,21 +258,21 @@ def _sync_active(state: dict) -> None:
     """active.json zeigt auf den zuletzt gespeicherten aktiven Task (fuer den Banner)."""
     ptr = active_pointer()
     try:
-        if state["status"] == "active":
-            ptr.parent.mkdir(parents=True, exist_ok=True)
-            tmp = ptr.with_name(f"{ptr.name}.tmp.{os.getpid()}")
-            tmp.write_text(
-                json.dumps(
-                    {"plan_id": state.get("plan_id"), "task_id": state["task_id"]},
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
-            tmp.replace(ptr)
-        elif ptr.exists():
-            cur = json.loads(ptr.read_text(encoding="utf-8"))
-            if cur.get("task_id") == state["task_id"] and cur.get("plan_id") == state.get("plan_id"):
-                ptr.unlink()
+        with _locked(ptr):
+            if state["status"] == "active":
+                tmp = ptr.with_name(f"{ptr.name}.tmp.{_tmp_suffix()}")
+                tmp.write_text(
+                    json.dumps(
+                        {"plan_id": state.get("plan_id"), "task_id": state["task_id"]},
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                tmp.replace(ptr)
+            elif ptr.exists():
+                cur = json.loads(ptr.read_text(encoding="utf-8"))
+                if cur.get("task_id") == state["task_id"] and cur.get("plan_id") == state.get("plan_id"):
+                    ptr.unlink()
     except (OSError, json.JSONDecodeError):
         return
 
@@ -277,14 +288,14 @@ def bind_session(keys: tuple[str | None, ...] | list[str | None], plan_id: str |
         return
     path = _bindings_path()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        data = raw if isinstance(raw, dict) else {}
-        for key in clean:
-            data[key] = {"plan_id": plan_id, "task_id": task_id, "at": now_iso()}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
+        with _locked(path):
+            raw = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            data = raw if isinstance(raw, dict) else {}
+            for key in clean:
+                data[key] = {"plan_id": plan_id, "task_id": task_id, "at": now_iso()}
+            tmp = path.with_name(f"{path.name}.tmp.{_tmp_suffix()}")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
     except (OSError, json.JSONDecodeError):
         return
 

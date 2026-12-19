@@ -8,9 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from .brief import banner_text
-from .gates import allowed, check_gate, load_config
+from .gates import allowed, check_gate, load_config, tree_fingerprint
 from .paths import task_dir
-from .state import active_states, load_active, now_iso, save_state
+from .state import (
+    active_states,
+    load_active,
+    now_iso,
+    update_state,
+)
 
 EDIT_TOOLS = frozenset({"patch", "write_file", "code_edit", "delete_file"})
 _PATH_KEYS = ("path", "file_path", "file", "filename", "target_path")
@@ -130,20 +135,25 @@ def on_post_tool_call(**kwargs: Any) -> None:
             return None
         paths = _arg_paths(kwargs.get("args"))
         for state in _candidates(load_active(_session_key(kwargs)), include_all=bool(paths)):
-            try:
-                if state.get("stale"):
-                    continue
-                if load_config(state.get("repo")).get("strictness") == "off":
-                    continue
-                verify = (state.get("gates") or {}).get("verify") or {}
+            if not state:
+                continue
+            plan_id = state.get("plan_id")
+            task_id = str(state.get("task_id") or "")
+
+            def mutate(fresh: dict) -> Any:
+                if fresh.get("stale"):
+                    return False
+                if load_config(fresh.get("repo")).get("strictness") == "off":
+                    return False
+                verify = (fresh.get("gates") or {}).get("verify") or {}
                 if verify.get("status") != "pass":
-                    continue
-                # Pfad-Scoping: fremde Edits (anderes Repo/andere Datei) duerfen den Task nicht stale machen.
+                    return False
+                # Pfad-Scoping: fremde Edits duerfen den Task nicht stale machen.
                 # Ohne Pfadangaben in den Args konservativ markieren (P1-Verhalten).
                 if paths:
-                    repo = state.get("repo") or ""
-                    files = state.get("files") or []
-                    globs = state.get("globs") or []
+                    repo = fresh.get("repo") or ""
+                    files = fresh.get("files") or []
+                    globs = fresh.get("globs") or []
                     has_decl = bool(files or globs)
                     relevant = False
                     for raw in paths:
@@ -152,10 +162,13 @@ def on_post_tool_call(**kwargs: Any) -> None:
                             continue
                         relevant = relevant or (allowed(rel, files, globs) if has_decl else True)
                     if not relevant:
-                        continue
-                state["stale"] = True
-                state["stale_reason"] = f"Datei-Edit via {tool} nach dem verify-Gate"
-                save_state(state)
+                        return False
+                fresh["stale"] = True
+                fresh["stale_reason"] = f"Datei-Edit via {tool} nach dem verify-Gate"
+                return True
+
+            try:
+                update_state(plan_id, task_id, mutate)
             except Exception:
                 continue
     except Exception:
@@ -219,31 +232,49 @@ def on_subagent_stop(**kwargs: Any) -> None:
         if state is None:
             return None
         findings = data.get("findings") if isinstance(data.get("findings"), list) else []
-        lines = [
-            f"# REVIEW — {state['task_id']} (frischer Kontext, Subagent)", "",
-            f"## Verdict: {token}", "",
-        ]
-        if findings:
-            for item in findings[:50]:
-                if isinstance(item, dict):
-                    lines.append(
-                        f"- {item.get('file', '-')}:{item.get('line', '?')} "
-                        f"[{item.get('severity', '-')}] {item.get('text', '')}"
-                    )
-        else:
-            lines.append("Keine Findings.")
-        path = task_dir(state) / "REVIEW.md"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        status, reason, evidence = check_gate(state, "review")
-        state.setdefault("gates", {})["review"] = {
-            "status": status, "reason": reason, "evidence": evidence, "at": now_iso(),
-        }
-        state["review"] = {
-            "verdict": token, "findings": len(findings), "source": "subagent_stop", "at": now_iso(),
-        }
-        state["pending_review"] = None
-        save_state(state)
+
+        def mutate(fresh: dict) -> Any:
+            if fresh.get("status") != "active" or fresh.get("stage") != "review":
+                return False
+            expected_nonce = str((fresh.get("pending_review") or {}).get("nonce") or "").strip()
+            if not expected_nonce or nonce != expected_nonce:
+                return False
+            lines = [
+                f"# REVIEW — {fresh['task_id']} (frischer Kontext, Subagent)", "",
+                f"## Verdict: {token}", "",
+            ]
+            if findings:
+                for item in findings[:50]:
+                    if isinstance(item, dict):
+                        lines.append(
+                            f"- {item.get('file', '-')}:{item.get('line', '?')} "
+                            f"[{item.get('severity', '-')}] {item.get('text', '')}"
+                        )
+            else:
+                lines.append("Keine Findings.")
+            path = task_dir(fresh) / "REVIEW.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            status, reason, evidence = check_gate(fresh, "review")
+            entry = {"status": status, "reason": reason, "evidence": evidence, "at": now_iso()}
+            if status == "pass":
+                fingerprint = tree_fingerprint(
+                    fresh.get("repo") or "",
+                    fresh.get("files") or [],
+                    fresh.get("globs") or [],
+                    fresh.get("base_head"),
+                )
+                entry["fingerprint"] = fingerprint
+                fresh["gate_fingerprint"] = fingerprint
+            fresh.setdefault("gates", {})["review"] = entry
+            fresh["review"] = {
+                "verdict": token, "findings": len(findings), "source": "subagent_stop",
+                "at": now_iso(),
+            }
+            fresh["pending_review"] = None
+            return True
+
+        update_state(state.get("plan_id"), str(state.get("task_id") or ""), mutate)
     except Exception:
         return None
     return None

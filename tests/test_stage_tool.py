@@ -176,6 +176,40 @@ def test_status_counts_metrics(repo):
     assert filtered["metrics"]["tasks"] == 1 and filtered["metrics"]["done"] == 1
 
 
+def test_status_not_truncated_by_limit():
+    from stage.state import create_state, save_state
+
+    for index in range(55):
+        save_state(create_state(f"t{index:02d}", grade="S"))
+    result = call(op="status")
+    assert result["count"] == 55
+    assert result["metrics"]["tasks"] == 55
+
+
+def test_back_invalidates_review_artifacts(repo):
+    from stage.paths import task_dir
+
+    call(op="start", task_id="t1", grade="M", repo=str(repo), files=["a.py"], verify="true")
+    tdir = task_dir(load_state(None, "t1"))
+    (tdir / "NOTES.md").write_text("f\n", encoding="utf-8")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    (repo / "a.py").write_text("print('x')\n")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    assert load_state(None, "t1")["stage"] == "review"
+    call(op="review", task_id="t1")
+    assert load_state(None, "t1")["pending_review"]
+    (tdir / "REVIEW.md").write_text("## Verdict: pass\n", encoding="utf-8")
+    back = call(op="back", task_id="t1", reason="neu")
+    assert back["ok"]
+    assert not (tdir / "REVIEW.md").exists()
+    state = load_state(None, "t1")
+    assert state.get("pending_review") is None and state.get("review") is None
+
+
 def test_history_entries_normalized(repo):
     call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
     (repo / "a.py").write_text("print('x')\n")
@@ -242,6 +276,25 @@ def test_restart_op_after_abort(repo):
     assert archived.is_dir() and (archived / "state.json").exists()
     again = call(op="restart", task_id="t1")
     assert again["ok"] is False and "aktiv" in again["error"]
+
+
+def test_restart_failure_rolls_back(repo):
+    folder = plans_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "rp.json").write_text(json.dumps({
+        "plan_id": "rp", "repo": str(repo),
+        "tasks": {"t1": {"id": "t1", "name": "Fix", "files": ["a.py"], "verify": "true"}},
+    }), encoding="utf-8")
+    call(op="start", task_id="t1", plan_id="rp", grade="S")
+    call(op="abort", task_id="t1", reason="x", plan_id="rp")
+    (folder / "rp.json").unlink()
+    failed = call(op="restart", task_id="t1", plan_id="rp")
+    assert failed["ok"] is False and "Plan nicht gefunden" in failed["error"]
+    state = load_state("rp", "t1")
+    assert state["status"] == "aborted"
+    from stage.paths import task_dir
+    assert not list(task_dir(state).glob("archive-*"))
+    assert (task_dir(state) / "state.json").exists()
 
 
 def test_handoff_writes_file():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
@@ -10,7 +11,7 @@ from typing import Any
 
 from .brief import DELIVERABLES, render_brief
 from .gates import _git as git_cmd
-from .gates import collect_diff, git_head, load_config, refresh_stale, run_gate
+from .gates import collect_diff, git_head, load_config, refresh_stale, run_gate, tree_fingerprint
 from .paths import data_dir, plans_dir, state_path, task_dir
 from .state import (
     StageError,
@@ -238,18 +239,25 @@ def _next_hint(state: dict) -> dict:
 
 
 def _op_current(args: dict) -> dict:
-    state = load_state(*_resolve_task(args))
-    if refresh_stale(state):
-        save_state(state)
-    hint = _next_hint(state)
+    def read(state: dict) -> dict:
+        refresh_stale(state)
+        hint = _next_hint(state)
+        return {
+            "task_id": state["task_id"], "plan_id": state.get("plan_id"),
+            "grade": state["grade"], "stage": state["stage"], "stages": list(state["stages"]),
+            "status": state["status"], "stale": bool(state.get("stale")), "hint": hint,
+        }
+
+    info = update_state(*_resolve_task(args), mutate=read)
+    hint = info["hint"]
     return {
-        "ok": True, "op": "current", "task_id": state["task_id"],
-        "plan_id": state.get("plan_id"), "grade": state["grade"],
-        "stage": state["stage"], "stages": state["stages"], "status": state["status"],
+        "ok": True, "op": "current", "task_id": info["task_id"],
+        "plan_id": info["plan_id"], "grade": info["grade"],
+        "stage": info["stage"], "stages": info["stages"], "status": info["status"],
         "gate": hint["gate"] if hint["gate"] != "offen" else "offen",
-        "stale": bool(state.get("stale")),
+        "stale": info["stale"],
         "deliverable": hint["deliverable"],
-        "next": hint["next"] if state["status"] == "active" else state["status"],
+        "next": hint["next"] if info["status"] == "active" else info["status"],
         "next_op": hint["next_op"],
     }
 
@@ -276,14 +284,52 @@ def _op_brief(args: dict) -> dict:
 
 
 def _op_gate(args: dict) -> dict:
-    def mutate(state: dict) -> dict:
-        if state["status"] != "active":
-            raise StageError(f"Task ist {state['status']} — kein Gate mehr")
-        refresh_stale(state)
-        entry = run_gate(state)
-        return {"entry": entry, "task_id": state["task_id"], "stage": state["stage"]}
+    plan_id, task_id = _resolve_task(args)
+    state = load_state(plan_id, task_id)
+    if state["status"] != "active":
+        raise StageError(f"Task ist {state['status']} — kein Gate mehr")
+    refresh_stale(state)
+    stage = state["stage"]
+    pre_fp = tree_fingerprint(
+        state.get("repo") or "", state.get("files") or [], state.get("globs") or [],
+        state.get("base_head"),
+    )
+    # Gate (inkl. verify-Subprozess) ausserhalb des State-Locks laufen lassen.
+    entry = run_gate(state)
+    post_fp = tree_fingerprint(
+        state.get("repo") or "", state.get("files") or [], state.get("globs") or [],
+        state.get("base_head"),
+    )
+    if entry["status"] == "pass" and pre_fp != post_fp:
+        entry = {
+            "status": "fail", "reason": "Dateien waehrend des Gates geaendert — Gate erneut",
+            "evidence": entry.get("evidence") or {}, "at": now_iso(),
+        }
 
-    result = update_state(*_resolve_task(args), mutate=mutate)
+    def persist(fresh: dict) -> dict:
+        if fresh["status"] != "active":
+            raise StageError(f"Task ist {fresh['status']} — kein Gate mehr")
+        if fresh["stage"] != stage:
+            raise StageError("Stufe hat sich waehrend des Gates geaendert — Gate erneut")
+        final_entry = entry
+        if entry["status"] == "pass":
+            current = tree_fingerprint(
+                fresh.get("repo") or "", fresh.get("files") or [], fresh.get("globs") or [],
+                fresh.get("base_head"),
+            )
+            if current != entry.get("fingerprint"):
+                final_entry = {
+                    "status": "fail", "reason": "Dateien seit dem Gate geaendert — Gate erneut",
+                    "evidence": entry.get("evidence") or {}, "at": now_iso(),
+                }
+            else:
+                fresh["gate_fingerprint"] = entry.get("fingerprint")
+                fresh["stale"] = False
+                fresh["stale_reason"] = None
+        fresh.setdefault("gates", {})[stage] = final_entry
+        return {"entry": final_entry, "task_id": fresh["task_id"], "stage": fresh["stage"]}
+
+    result = update_state(plan_id, task_id, mutate=persist)
     entry = result["entry"]
     return {
         "ok": True, "op": "gate", "task_id": result["task_id"], "stage": result["stage"],
@@ -361,6 +407,16 @@ def _op_back(args: dict) -> dict:
         gates_state = state.setdefault("gates", {})
         for later in stages[target_idx:]:
             gates_state.pop(later, None)
+        # Alte Review-Artefakte duerfen nach einem back nicht wieder gruen werden.
+        state["pending_review"] = None
+        state["review"] = None
+        if "review" in stages[target_idx:]:
+            review_file = task_dir(state) / "REVIEW.md"
+            try:
+                if review_file.exists():
+                    review_file.unlink()
+            except OSError:
+                pass
         state["stale"] = False
         state["stale_reason"] = None
         add_history(state, "back", current, prev, reason)
@@ -435,8 +491,12 @@ def _op_review(args: dict) -> dict:
     path = task_dir(state) / "REVIEW_PROMPT.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(context + "\n", encoding="utf-8")
-    state["pending_review"] = {"nonce": nonce, "at": now_iso()}
-    save_state(state)
+
+    def store_pending(fresh: dict) -> str:
+        fresh["pending_review"] = {"nonce": nonce, "at": now_iso()}
+        return str(fresh["task_id"])
+
+    update_state(state.get("plan_id"), str(state["task_id"]), store_pending)
     return {
         "ok": True, "op": "review", "task_id": state["task_id"], "stage": state["stage"],
         "files": digest["files"], "diff_bytes": digest["bytes"], "truncated": digest["truncated"],
@@ -476,7 +536,7 @@ def _op_status(args: dict) -> dict:
     plan_filter = str(args.get("plan_id") or "").strip() or None
     tasks = []
     selected: list[dict] = []
-    for state in list_states():
+    for state in list_states(limit=None):
         if wanted and state.get("status") != wanted:
             continue
         if plan_filter and (state.get("plan_id") or "") != plan_filter:
@@ -532,49 +592,57 @@ def _op_handoff(args: dict) -> dict:
 
 def _op_cleanup(args: dict) -> dict:
     """Entfernt das Task-Worktree und den stage-Branch (nur nach done/abort)."""
-    state = load_state(*_resolve_task(args))
-    if state["status"] == "active":
-        raise StageError("Task ist aktiv — cleanup erst nach done/abort")
-    removed: list[str] = []
-    wt = state.get("worktree")
-    branch = state.get("worktree_branch") or ""
-    main_repo = state.get("main_repo") or ""
-    if main_repo and (wt or branch):
-        if wt:
-            wt_path = Path(str(wt))
-            if wt_path.exists():
-                rc, out = git_cmd(main_repo, ["worktree", "remove", str(wt)])
-                if rc != 0 and wt_path.exists():
-                    rc, out = git_cmd(main_repo, ["worktree", "remove", "--force", str(wt)])
-                if rc != 0 and wt_path.exists():
-                    raise StageError(f"worktree nicht entfernbar: {(out or '').strip()[:200]}")
-            else:
-                git_cmd(main_repo, ["worktree", "prune"])
-            removed.append(str(wt))
-        if branch:
-            git_cmd(main_repo, ["branch", "-D", branch])
-    state["worktree"] = None
-    state["worktree_branch"] = None
-    save_state(state)
-    return {"ok": True, "op": "cleanup", "task_id": state["task_id"], "removed": removed}
+    plan_id, task_id = _resolve_task(args)
+
+    def mutate(state: dict) -> dict | bool:
+        if state["status"] == "active":
+            raise StageError("Task ist aktiv — cleanup erst nach done/abort")
+        removed: list[str] = []
+        wt = state.get("worktree")
+        branch = state.get("worktree_branch") or ""
+        main_repo = state.get("main_repo") or ""
+        if main_repo and (wt or branch):
+            if wt:
+                wt_path = Path(str(wt))
+                if wt_path.exists():
+                    rc, out = git_cmd(main_repo, ["worktree", "remove", str(wt)])
+                    if rc != 0 and wt_path.exists():
+                        rc, out = git_cmd(main_repo, ["worktree", "remove", "--force", str(wt)])
+                    if rc != 0 and wt_path.exists():
+                        raise StageError(f"worktree nicht entfernbar: {(out or '').strip()[:200]}")
+                else:
+                    git_cmd(main_repo, ["worktree", "prune"])
+                removed.append(str(wt))
+            if branch:
+                _, listing = git_cmd(main_repo, ["branch", "--list", branch])
+                if (listing or "").strip():
+                    rc, out = git_cmd(main_repo, ["branch", "-D", branch])
+                    if rc != 0:
+                        raise StageError(f"branch nicht entfernbar: {(out or '').strip()[:200]}")
+        state["worktree"] = None
+        state["worktree_branch"] = None
+        return {"task_id": state["task_id"], "removed": removed}
+
+    result = update_state(plan_id, task_id, mutate=mutate)
+    return {"ok": True, "op": "cleanup", **result}
 
 
 def _op_restart(args: dict) -> dict:
     """Startet einen abgebrochenen/erledigten Task neu; alte Dateien wandern nach archive-<ts>/."""
-    state = load_state(*_resolve_task(args))
+    plan_id, task_id = _resolve_task(args)
+    state = load_state(plan_id, task_id)
     if state["status"] == "active":
         raise StageError("Task ist noch aktiv — kein restart (erst abort oder abschliessen)")
+    if state.get("worktree") and args.get("worktree"):
+        _op_cleanup(args)
+        state = load_state(plan_id, task_id)
     folder = task_dir(state)
     stamp = now_iso().replace(":", "").replace("-", "")
     archive = folder / f"archive-{stamp}"
-    try:
-        archive.mkdir(parents=True, exist_ok=True)
-        for item in list(folder.iterdir()):
-            if item.name == ".lock" or item == archive:
-                continue
-            item.replace(archive / item.name)
-    except OSError as exc:
-        raise StageError(f"restart-Archiv fehlgeschlagen: {exc}") from exc
+    counter = 2
+    while archive.exists():
+        archive = folder / f"archive-{stamp}-{counter}"
+        counter += 1
     restart_args = dict(args)
     restart_args["task_id"] = state["task_id"]
     if state.get("plan_id"):
@@ -585,7 +653,24 @@ def _op_restart(args: dict) -> dict:
     restart_args.setdefault("globs", list(state.get("globs") or []))
     restart_args.setdefault("verify", state.get("verify") or "")
     restart_args.setdefault("repo", state.get("main_repo") or state.get("repo") or "")
-    result = _op_start(restart_args)
+    try:
+        archive.mkdir(parents=True)
+        for item in list(folder.iterdir()):
+            if item.name == ".lock" or item == archive:
+                continue
+            item.replace(archive / item.name)
+    except OSError as exc:
+        raise StageError(f"restart-Archiv fehlgeschlagen: {exc}") from exc
+    try:
+        result = _op_start(restart_args)
+    except Exception:
+        # Rollback: nichts darf verloren gehen, wenn der Neustart nicht validiert.
+        for item in list(archive.iterdir()):
+            with contextlib.suppress(OSError):
+                item.replace(folder / item.name)
+        with contextlib.suppress(OSError):
+            archive.rmdir()
+        raise
     result["restarted"] = True
     result["archived"] = str(archive)
     return result

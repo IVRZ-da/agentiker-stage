@@ -3,7 +3,18 @@
 ## [0.4.16] — 2026-12-19
 
 ### Abschluss der Haertungs-Serie 0.4.1–0.4.16
-Volle Suite gruen, Coverage-Gate erfuellt (95 % gesamt), Gesamt-Review ueber den Diff seit 0.4.0.
+Volle Suite gruen (119 Tests), Coverage 94 % gesamt, Gesamt-Review ueber den Diff seit 0.4.0.
+
+### Review-Befunde eingearbeitet
+- `subagent_stop`: Review-Gate unter `update_state`, Fingerprint bei `pass` gesetzt, `stale` bleibt erhalten.
+- `gate`: Verify laeuft ausserhalb des State-Locks; Fingerprint-Vergleich erkennt Dateiaenderungen waehrend
+  und nach dem Gate (Gate wird rot statt still gruen).
+- RMW-Lock konsequent: `current`, `review`, `cleanup`, `post_tool_call`, `subagent_stop`; eindeutige
+  Tmp-Namen und Lock fuer `active.json`/`sessions.json`.
+- `restart`: Rollback bei Fehlstart, eindeutige Archivnamen, Cleanup alter Worktrees bei `worktree=true`.
+- `back`: entfernt `REVIEW.md` sowie `pending_review`/`review`, damit alte Verdicts nicht wieder gruen werden.
+- `status` liest alle States (kein 50er-Limit vor Filter/Metrics); `cleanup` prueft `branch -D`-Returncode;
+  `load_state` validiert IDs vor dem Dateizugriff, `validate_ids` lehnt Whitespace ab.
 
 ## [0.4.15] — 2026-12-19
 

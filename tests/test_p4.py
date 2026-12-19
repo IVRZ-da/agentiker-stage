@@ -113,6 +113,8 @@ def test_subagent_stop_runs_review_gate():
         {"verdict": "pass", "findings": [], "nonce": "n1"}))
     loaded = load_state(None, "t1")
     assert loaded["gates"]["review"]["status"] == "pass"
+    assert loaded["gates"]["review"].get("fingerprint")
+    assert loaded["gate_fingerprint"] == loaded["gates"]["review"]["fingerprint"]
     assert loaded.get("pending_review") is None
     loaded["pending_review"] = {"nonce": "n2"}
     save_state(loaded)
