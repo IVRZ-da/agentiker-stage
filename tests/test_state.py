@@ -134,6 +134,17 @@ def test_active_pointer_follows_active_and_clears_on_done():
     assert st.load_active() is None
 
 
+def test_abort_clears_active_pointer():
+    state = st.create_state("t1", grade="S")
+    st.save_state(state)
+    assert st.active_pointer().exists()
+    assert st.load_active()["task_id"] == "t1"
+    st.abort(state, "obsolet")
+    st.save_state(state)
+    assert not st.active_pointer().exists()
+    assert st.load_active() is None
+
+
 def test_list_states_skips_corrupt(tmp_path):
     st.save_state(st.create_state("t1"))
     bad = tmp_path / "data" / "manual" / "broken" / "state.json"
