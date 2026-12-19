@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.3] — 2026-12-19
+
+### Default-Task aus active.json + Banner nennt den richtigen naechsten Befehl
+Alle Ops ausser `start` nehmen ohne `task_id` den aktiven Task aus `active.json` (Plan-ID passend zum
+Pointer). Banner/naechster Schritt: `stage op=advance task_id=...` bei gruenem Gate, sonst
+`stage op=gate task_id=...`. Regressionstests: `test_ops_default_to_active_task`, `test_banner_next_command`.
+
 ## [0.4.2] — 2026-12-19
 
 ### Review-Diff enthaelt untracked Dateien

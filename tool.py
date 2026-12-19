@@ -15,6 +15,7 @@ from .state import (
     StageError,
     create_state,
     list_states,
+    load_active,
     load_state,
     now_iso,
     save_state,
@@ -62,6 +63,20 @@ STAGE_SCHEMA = {
 
 def _dumps(payload: dict) -> str:
     return json.dumps(payload, ensure_ascii=False)
+
+
+def _resolve_task(args: dict) -> tuple[str | None, str]:
+    """(plan_id, task_id): explizit oder aktiver Task aus active.json."""
+    plan_id = args.get("plan_id") or None
+    task_id = str(args.get("task_id") or "").strip()
+    if task_id:
+        return plan_id, task_id
+    active = load_active()
+    if active and (not plan_id or active.get("plan_id") == plan_id):
+        fallback = str(active.get("task_id") or "")
+        if fallback:
+            return plan_id or active.get("plan_id"), fallback
+    raise StageError("task_id fehlt (und kein aktiver Task)")
 
 
 def _load_plan(plan_id: str) -> dict:
@@ -165,7 +180,7 @@ def _op_start(args: dict) -> dict:
 
 
 def _op_current(args: dict) -> dict:
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     if refresh_stale(state):
         save_state(state)
     gate = (state.get("gates") or {}).get(state["stage"]) or {}
@@ -181,13 +196,13 @@ def _op_current(args: dict) -> dict:
 
 
 def _op_brief(args: dict) -> dict:
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     path = _write_brief(state)
     return {"ok": True, "op": "brief", "path": str(path), "brief": render_brief(state)}
 
 
 def _op_gate(args: dict) -> dict:
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     if state["status"] != "active":
         raise StageError(f"Task ist {state['status']} — kein Gate mehr")
     refresh_stale(state)
@@ -201,7 +216,7 @@ def _op_gate(args: dict) -> dict:
 
 
 def _op_advance(args: dict) -> dict:
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     refresh_stale(state)
     force = str(args.get("force_reason") or "").strip()
     forced = False
@@ -234,7 +249,7 @@ def _op_advance(args: dict) -> dict:
 
 def _op_back(args: dict) -> dict:
     """Stufe um eins zurueck (Review-Finding, rotes Gate) — max 2x pro Task."""
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     reason = str(args.get("reason") or "").strip()
     if not reason:
         raise StageError("reason fehlt fuer back")
@@ -303,7 +318,7 @@ REVIEW_SCHEMA = {
 
 def _op_review(args: dict) -> dict:
     """Delegate-Payload fuer Clean-Context-Review: delegate_task-Block + REVIEW_PROMPT.md."""
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     repo = state.get("repo") or ""
     digest = collect_diff(repo, state.get("base_head"))
     verify = (state.get("gates") or {}).get("verify") or {}
@@ -342,7 +357,7 @@ def _op_review(args: dict) -> dict:
 
 def _op_lesson(args: dict) -> dict:
     """REVIEW.md-Findings >= medium -> LESSON.md + Skill-Patch-Vorschlag."""
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     review = task_dir(state) / "REVIEW.md"
     if not review.exists():
         raise StageError("REVIEW.md fehlt — erst Review einsammeln")
@@ -381,14 +396,14 @@ def _op_status(args: dict) -> dict:
 
 
 def _op_abort(args: dict) -> dict:
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     abort_state(state, str(args.get("reason") or ""))
     save_state(state)
     return {"ok": True, "op": "abort", "task_id": state["task_id"], "status": state["status"]}
 
 
 def _op_handoff(args: dict) -> dict:
-    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    state = load_state(*_resolve_task(args))
     gate = (state.get("gates") or {}).get(state["stage"]) or {}
     history = state.get("history") or []
     lines = [

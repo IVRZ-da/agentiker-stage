@@ -30,6 +30,20 @@ def test_pre_verify_none_without_task():
     assert hooks.on_pre_verify(changed_paths=["a.py"]) is None
 
 
+def test_banner_next_command():
+    state = _make_active()
+    text = hooks.on_pre_llm_call(session_id="x")
+    assert "stage op=gate task_id=t1" in text
+    state["gates"]["implement"] = {"status": "pass"}
+    save_state(state)
+    text = hooks.on_pre_llm_call(session_id="x")
+    assert "stage op=advance task_id=t1" in text
+    state["stale"] = True
+    save_state(state)
+    text = hooks.on_pre_llm_call(session_id="x")
+    assert "stage op=gate task_id=t1" in text
+
+
 def test_pre_verify_nudges_open_gate_for_declared_paths():
     _make_active(files=["a.py"])
     result = hooks.on_pre_verify(changed_paths=["a.py"])

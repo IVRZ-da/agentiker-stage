@@ -122,6 +122,18 @@ def test_handoff_writes_file():
     assert "HANDOFF" in Path(result["path"]).read_text(encoding="utf-8")
 
 
+def test_ops_default_to_active_task(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    assert call(op="current")["task_id"] == "t1"
+    assert call(op="gate")["status"] == "pass"
+    assert call(op="advance")["stage"] == "verify"
+    assert call(op="brief")["ok"] is True
+    assert call(op="handoff")["ok"] is True
+    assert call(op="abort", reason="test")["status"] == "aborted"
+    assert call(op="current")["ok"] is False
+
+
 def test_missing_task_returns_error():
     result = call(op="current", task_id="ghost")
     assert result["ok"] is False and "Kein Stage-State" in result["error"]

@@ -52,7 +52,8 @@ def banner_text(state: dict) -> str:
     idx = stages.index(stage) + 1 if stage in stages else 0
     gate = ((state.get("gates") or {}).get(stage) or {}).get("status") or "offen"
     stale = " STALE" if state.get("stale") else ""
+    next_cmd = "advance" if gate == "pass" and not state.get("stale") else "gate"
     return (
         f"[STAGE {idx}/{len(stages)} {stage}] gate: {gate}{stale} | "
-        f"task: {state['task_id']} | naechster: stage op=gate"
+        f"task: {state['task_id']} | naechster: stage op={next_cmd} task_id={state['task_id']}"
     )
