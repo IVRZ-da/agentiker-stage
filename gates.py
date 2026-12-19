@@ -91,6 +91,19 @@ def changed_paths(repo: str | None, base_head: str | None = None) -> list[str]:
     return sorted(set(paths))
 
 
+def collect_diff(repo: str, base_head: str | None, max_chars: int = 4000) -> dict:
+    """Unified Diff base_head..Working Tree (sonst HEAD..WT) fuer Review-Payloads."""
+    if not repo or not Path(repo).is_dir():
+        return {"files": [], "diff": "", "truncated": False, "bytes": 0}
+    ref = base_head or "HEAD"
+    rc, out = _git(repo, ["diff", ref], timeout=30.0)
+    if rc != 0:
+        out = ""
+    truncated = len(out) > max_chars
+    diff = out[:max_chars] + ("\n... (gekuerzt)\n" if truncated else "")
+    return {"files": changed_paths(repo, base_head), "diff": diff, "truncated": truncated, "bytes": len(out)}
+
+
 def _file_digest(path: Path) -> str:
     try:
         return hashlib.sha1(path.read_bytes()).hexdigest()[:12]

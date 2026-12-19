@@ -7,7 +7,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 
 | op | Wirkung |
 |---|---|
-| `start` | Task-Stae gegen Grade anlegen: `task_id`, optional `plan_id` (liest Repo/Pfade/verify aus der Plan-JSON), `grade` S/M/L, `files`, `globs`, `verify`, `goal`, `repo` |
+| `start` | Task-Stae gegen Grade anlegen: `task_id`, optional `plan_id` (liest Repo/Pfade/verify aus der Plan-JSON), `grade` S/M/L, `files`, `globs`, `verify`, `goal`, `repo`; `worktree=true` = eigenes git worktree + Branch `stage/<task_id>` |
 | `current` | kompakter Stand: Stufe, Gate, stale, Deliverable, naechster Schritt |
 | `brief` | schreibt `BRIEFING.md` der aktuellen Stufe und gibt den Text zurueck |
 | `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
@@ -15,6 +15,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 | `back` | eine Stufe zurueck (`reason` noetig), max 2x pro Task; Default `review -> implement`, `target="<stufe>"` fuer jede fruehere Stufe |
 | `status` | alle States (Stufe, Gate, stale) |
 | `abort` | `reason` noetig; Status `aborted` |
+| `review` | erzeugt Delegate-Payload fuer Clean-Context-Review: `delegate_block` (tool_call-Block) + `REVIEW_PROMPT.md` |
 | `handoff` | schreibt `HANDOFF.md` (Stand, letztes Gate, naechster Schritt) |
 
 ## Stufen und Gates
@@ -54,6 +55,13 @@ stage op=start  task_id=l1 grade=L repo=/pfad/zum/repo files=["README.md","CHANG
 # review:     frischer Kontext schreibt REVIEW.md in den Task-Ordner ("verdict: pass"), dann gate + advance
 # release:    CHANGELOG.md aendern, dann gate + advance  ->  done
 ```
+
+## Worktree-Ownership
+
+`stage(op=start, worktree=true, repo=/pfad)` legt `~/.hermes/plugin-data/agentiker-stage/worktrees/<task_id>` auf
+Branch `stage/<task_id>` an; `state.repo` zeigt auf das Worktree, `state.main_repo` auf das Original. Gates, Diff
+und Fingerprints laufen im Worktree — fremde Aenderungen im Haupt-Repo stoeren den Task nicht. Aufraeumen nach `done`:
+`git -C <main_repo> worktree remove <worktree>` (+ `git branch -d stage/<task_id>`).
 
 ## Daten
 

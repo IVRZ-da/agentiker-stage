@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -17,12 +18,12 @@ SECRET_RE = re.compile(
 
 
 def run(args: list[str], env_unset_pythonpath: bool = False) -> subprocess.CompletedProcess:
-    env = None
+    env = dict(os.environ)
     if env_unset_pythonpath:
-        import os
-
-        env = dict(os.environ)
         env.pop("PYTHONPATH", None)
+    # Git-Hooks exportieren GIT_DIR/GIT_INDEX_FILE/... — sonst treffen git-Aufrufe in Tests das Aussen-Repo.
+    for key in [k for k in env if k.startswith("GIT_")]:
+        env.pop(key, None)
     return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, env=env)
 
 

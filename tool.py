@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from .brief import DELIVERABLES, render_brief
-from .gates import git_head, refresh_stale, run_gate
-from .paths import plans_dir, state_path, task_dir
+from .gates import _git as git_cmd
+from .gates import collect_diff, git_head, refresh_stale, run_gate
+from .paths import data_dir, plans_dir, state_path, task_dir
 from .state import (
     StageError,
     create_state,
@@ -24,14 +26,17 @@ from .state import (
     advance as advance_state,
 )
 
-OPS = ("start", "current", "brief", "gate", "advance", "back", "status", "abort", "handoff")
+OPS = (
+    "start", "current", "brief", "gate", "advance", "back", "review",
+    "status", "abort", "handoff",
+)
 
 STAGE_SCHEMA = {
     "name": "stage",
     "description": (
         "Stage-Gate fuer Code-Aufgaben: Stufen-State-Machine mit ausfuehrbaren Gates "
         "(verify, Pfad-Ownership, stale) und Briefing. Ops: start/current/brief/gate/"
-        "advance/status/abort/handoff."
+        "advance/back/review/status/abort/handoff. worktree=true legt ein eigenes git worktree an."
     ),
     "parameters": {
         "type": "object",
@@ -47,6 +52,7 @@ STAGE_SCHEMA = {
             "repo": {"type": "string"},
             "reason": {"type": "string"},
             "target": {"type": "string"},
+            "worktree": {"type": "boolean"},
         },
         "required": ["op"],
     },
@@ -89,6 +95,24 @@ def _write_brief(state: dict) -> Path:
     return path
 
 
+def _prepare_worktree(task_id: str, plan_id: str | None, repo: str) -> tuple[str, str | None]:
+    """Legt ein eigenes git worktree + Branch fuer den Task an (parallele Tasks, kein Shared Tree)."""
+    if not repo or not Path(repo).is_dir():
+        raise StageError("worktree=true braucht ein lokales Git-Repo (repo=...)")
+    head = git_head(repo)
+    if not head:
+        raise StageError("worktree=true braucht mindestens einen Commit im Repo")
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", task_id).strip("-") or "task"
+    root = data_dir() / "worktrees"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / (f"{plan_id}__{safe}" if plan_id else safe)
+    branch = f"stage/{safe}"
+    rc, out = git_cmd(repo, ["worktree", "add", "-q", "-b", branch, str(path)])
+    if rc != 0:
+        raise StageError(f"git worktree add fehlgeschlagen: {(out or '').strip()[:200]}")
+    return str(path), head
+
+
 def _op_start(args: dict) -> dict:
     task_id = str(args.get("task_id") or "").strip()
     if not task_id:
@@ -111,16 +135,26 @@ def _op_start(args: dict) -> dict:
             goal = goal or (task.get("name") or "")
     if state_path(plan_id, task_id).exists():
         raise StageError(f"State existiert bereits fuer {task_id!r} — stage op=status/abort")
+    base_head = git_head(repo)
+    worktree: str | None = None
+    main_repo = repo
+    if args.get("worktree"):
+        worktree, base_head = _prepare_worktree(task_id, plan_id, repo)
+        repo = worktree
     state = create_state(
         task_id, plan_id=plan_id, grade=grade, goal=goal,
         files=files, globs=globs, verify=verify, repo=repo,
     )
-    state["base_head"] = git_head(repo)
+    state["base_head"] = base_head
+    if worktree:
+        state["worktree"] = worktree
+        state["main_repo"] = main_repo
     save_state(state)
     _write_brief(state)
     return {
         "ok": True, "op": "start", "task_id": task_id, "plan_id": plan_id,
         "grade": grade, "stage": state["stage"], "stages": state["stages"],
+        "repo": repo, "worktree": worktree,
         "deliverable": DELIVERABLES.get(state["stage"], "-"),
         "brief": str(task_dir(state) / "BRIEFING.md"),
     }
@@ -220,6 +254,67 @@ def _op_back(args: dict) -> dict:
     }
 
 
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "changes"]},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "file": {"type": "string"},
+                    "line": {"type": "integer"},
+                    "severity": {"type": "string", "enum": ["high", "medium", "low"]},
+                    "text": {"type": "string"},
+                },
+                "required": ["file", "severity", "text"],
+            },
+        },
+    },
+    "required": ["verdict", "findings"],
+}
+
+
+def _op_review(args: dict) -> dict:
+    """Delegate-Payload fuer Clean-Context-Review: delegate_task-Block + REVIEW_PROMPT.md."""
+    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    repo = state.get("repo") or ""
+    digest = collect_diff(repo, state.get("base_head"))
+    verify = (state.get("gates") or {}).get("verify") or {}
+    evidence = verify.get("evidence") or {}
+    goal = state.get("goal") or "-"
+    prompt = "\n".join([
+        f"Unabhaengiges Review (frischer Kontext) fuer Task {state['task_id']} in {repo}.",
+        f"Ziel: {goal}",
+        f"Deklarierte Pfade: {', '.join(state.get('files') or []) or '-'}",
+        f"Geaenderte Pfade: {', '.join(digest['files']) or '-'}",
+        f"verify-Evidence: status={verify.get('status', 'offen')} "
+        f"exit={evidence.get('exit')} cmd={evidence.get('cmd', '-')}",
+        "Regeln: KEINE Dateien aendern, nichts committen, nur lesen/pruefen.",
+        "Antworte knapp: verdict pass|changes + findings[{file,line,severity,text}].",
+    ])
+    context = prompt + "\n\nDiff:\n```diff\n" + (digest["diff"] or "(kein Diff)") + "\n```"
+    payload = {
+        "tasks": [{
+            "goal": f"Unabhaengiges Code-Review Task {state['task_id']}: {goal}",
+            "context": context,
+            "output_schema": REVIEW_SCHEMA,
+        }]
+    }
+    block = "tool_call(" + json.dumps(
+        {"calls": [{"name": "delegate_task", "arguments": payload}]}, ensure_ascii=False
+    ) + ")"
+    path = task_dir(state) / "REVIEW_PROMPT.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(context + "\n", encoding="utf-8")
+    return {
+        "ok": True, "op": "review", "task_id": state["task_id"], "stage": state["stage"],
+        "files": digest["files"], "diff_bytes": digest["bytes"], "truncated": digest["truncated"],
+        "prompt": str(path), "delegate_block": block,
+    }
+
+
 def _op_status(args: dict) -> dict:
     tasks = []
     for state in list_states():
@@ -272,6 +367,7 @@ _HANDLERS: dict[str, Any] = {
     "gate": _op_gate,
     "advance": _op_advance,
     "back": _op_back,
+    "review": _op_review,
     "status": _op_status,
     "abort": _op_abort,
     "handoff": _op_handoff,

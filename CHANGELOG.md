@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.0] — 2026-12-19
+
+### op `review`: Delegate-Payload fuer Clean-Context-Review
+`stage(op=review)` baut aus State + Diff (`gates.collect_diff`, base_head..Working Tree, max 4000 Zeichen,
+`truncated`-Flag) einen fertigen `delegate_task`-Aufruf: Rueckgabe `delegate_block` (tool_call(...) mit
+goal/context/output_schema verdict+findings), `files`, `diff_bytes`, `truncated`, Pfad zu `REVIEW_PROMPT.md`.
+Der Lead feuert den Block selbst ab (das Plugin startet keine Subagenten).
+
+### Worktree-Ownership pro Task
+`stage(op=start, worktree=true, repo=...)` legt `git worktree` unter `data_dir()/worktrees/<task_id>` (Branch
+`stage/<task_id>`) an, `state.repo` zeigt aufs Worktree (`main_repo` = Original, `base_head` = HEAD). Gates, Diff
+und Fingerprint laufen im Worktree — fremde Aenderungen im Haupt-Repo blocken den Task nicht mehr. Aufraeumen:
+`git -C <main_repo> worktree remove <worktree>` + `git branch -d stage/<task_id>`. Fehler ohne Repo/Commit.
+
+### Seed-Bug-Test (live, frischer Reviewer, deepseek-v4.1-flash)
+- Seed-Bug (Leer-Guard in `average()` entfernt, Docstring verspricht 0.0): verdict `changes`, 1 high-Finding
+  `calc.py:6`, 7,5 s / 2 API-Calls — Bug gefangen.
+- Sauberer Diff (nur Docstring-Beispiel): verdict `pass`, 0 Findings, 21,9 s / 4 API-Calls — keine Erfindungen.
+Nachweis: `~/.hermes/plugin-data/agentiker-stage-manuell/p3-seedbug/{result.json,result_clean.json}`.
+
 ## [0.2.0] — 2026-12-19
 
 ### Base-Commit-Tracking (Befund aus der P1-Abnahme)
