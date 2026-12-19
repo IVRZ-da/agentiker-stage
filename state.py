@@ -40,6 +40,16 @@ def stages_for(grade: str) -> list[str]:
         ) from exc
 
 
+def validate_ids(plan_id: str | None = None, task_id: str | None = None) -> None:
+    """Verhindert Pfad-Ausbruch ueber task_id/plan_id (nur einfache Pfad-Komponenten)."""
+    for label, value in (("task_id", task_id), ("plan_id", plan_id)):
+        if value is None or value == "":
+            continue
+        text = str(value)
+        if text in (".", "..") or any(ch in text for ch in ("/", "\\", "\x00")):
+            raise StageError(f"ungueltige {label}: {text!r}")
+
+
 def create_state(
     task_id: str,
     *,
@@ -53,6 +63,7 @@ def create_state(
 ) -> dict:
     if not isinstance(task_id, str) or not task_id.strip():
         raise StageError("task_id fehlt")
+    validate_ids(plan_id, task_id.strip())
     stages = stages_for(grade)
     ts = now_iso()
     state: dict[str, Any] = {
@@ -93,6 +104,7 @@ def validate_state(state: Any) -> None:
     missing = [key for key in required if key not in state]
     if missing:
         raise StageError(f"State ungueltig: Feld(er) fehlen: {', '.join(missing)}")
+    validate_ids(state.get("plan_id") or None, state.get("task_id"))
     if state["grade"] not in GRADE_STAGES:
         raise StageError(f"State ungueltig: grade {state['grade']!r}")
     if state["status"] not in STATUSES:

@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from stage.paths import task_dir
+from stage.paths import plans_dir, task_dir
 from stage.state import load_state
 from stage.tool import stage_tool
 
@@ -75,3 +75,50 @@ def test_start_worktree_requires_repo_with_commit(tmp_path):
     subprocess.run(["git", "-C", str(empty), "init", "-q", "-b", "main"], check=True)
     no_commit = call(op="start", task_id="t2", grade="S", repo=str(empty), worktree=True)
     assert no_commit["ok"] is False and "Commit" in no_commit["error"]
+
+
+def test_worktree_branch_uses_plan_id(repo):
+    plans = plans_dir()
+    plans.mkdir(parents=True, exist_ok=True)
+    (plans / "p7.json").write_text(json.dumps({
+        "plan_id": "p7", "repo": str(repo),
+        "tasks": {"t1": {"id": "t1", "name": "x", "files": ["a.py"], "verify": "true"}},
+    }), encoding="utf-8")
+    result = call(op="start", task_id="t1", plan_id="p7", grade="S", worktree=True)
+    assert result["ok"] and result["worktree"]
+    assert Path(result["worktree"]).name == "p7__t1"
+    state = load_state("p7", "t1")
+    assert state["worktree_branch"] == "stage/p7__t1"
+    branches = subprocess.run(
+        ["git", "-C", str(repo), "branch", "--list", "stage/*"],
+        capture_output=True, text=True,
+    ).stdout
+    assert "stage/p7__t1" in branches
+
+
+def test_task_id_traversal_rejected(tmp_path):
+    from stage.paths import data_dir
+    result = call(op="start", task_id="../evil", grade="S")
+    assert result["ok"] is False and "ungueltige" in result["error"]
+    assert not (data_dir().parent / "evil").exists()
+    plan_escape = call(op="start", task_id="t1", plan_id="../evil", grade="S")
+    assert plan_escape["ok"] is False and "ungueltige" in plan_escape["error"]
+
+
+def test_cleanup_op_removes_worktree(repo):
+    result = call(op="start", task_id="t1", grade="S", repo=str(repo), worktree=True)
+    assert result["ok"] and result["worktree"]
+    worktree = Path(result["worktree"])
+    assert worktree.is_dir()
+    assert call(op="cleanup", task_id="t1")["ok"] is False      # noch aktiv
+    assert call(op="abort", task_id="t1", reason="test")["status"] == "aborted"
+    cleaned = call(op="cleanup", task_id="t1")
+    assert cleaned["ok"] and str(worktree) in cleaned["removed"]
+    assert not worktree.exists()
+    branches = subprocess.run(
+        ["git", "-C", str(repo), "branch", "--list", "stage/*"],
+        capture_output=True, text=True,
+    ).stdout
+    assert "stage/t1" not in branches
+    state = load_state(None, "t1")
+    assert state["worktree"] is None and state["worktree_branch"] is None

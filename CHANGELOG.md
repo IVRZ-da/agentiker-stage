@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.7] — 2026-12-19
+
+### Worktree-Hygiene: sanitisierte IDs, Branch mit plan_id, op `cleanup`
+`task_id`/`plan_id` werden validiert (keine Pfadtrenner, kein `.`/`..`); `plan_id` ebenso beim Plan-Load.
+Worktree-Name und Branch sind `<plan_id>__<task_id>` (bzw. `<task_id>` ohne Plan) — zwei Plans mit gleicher
+Task-ID kollidieren nicht mehr. Neuer op `cleanup` entfernt Worktree und `stage/...`-Branch (nur nach
+`done`/`abort`, aktiv -> Fehler). Regressionstests: `test_worktree_branch_uses_plan_id`,
+`test_task_id_traversal_rejected`, `test_cleanup_op_removes_worktree`.
+
 ## [0.4.6] — 2026-12-19
 
 ### Release-Gate prueft verify-Freshness

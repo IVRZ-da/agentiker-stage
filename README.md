@@ -18,6 +18,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 | `review` | erzeugt Delegate-Payload fuer Clean-Context-Review: `delegate_block` (tool_call-Block) + `REVIEW_PROMPT.md` |
 | `lesson` | Findings high/medium aus `REVIEW.md` -> `LESSON.md` + `skill_patch`-Text |
 | `handoff` | schreibt `HANDOFF.md` (Stand, letztes Gate, naechster Schritt) |
+| `cleanup` | entfernt das Worktree + den `stage/...`-Branch eines Tasks (nur nach `done`/`abort`) |
 
 Bei allen Ops ausser `start` ist `task_id` optional: ohne Angabe greift der aktive Task aus `active.json`. Der Banner des `pre_llm_call`-Hooks nennt den naechsten Befehl passend zum Gate (`gate` bei offenem/rotem Gate, `advance` bei gruenem Gate).
 
@@ -71,10 +72,11 @@ stage op=start  task_id=l1 grade=L repo=/pfad/zum/repo files=["README.md","CHANG
 
 ## Worktree-Ownership
 
-`stage(op=start, worktree=true, repo=/pfad)` legt `~/.hermes/plugin-data/agentiker-stage/worktrees/<task_id>` auf
-Branch `stage/<task_id>` an; `state.repo` zeigt auf das Worktree, `state.main_repo` auf das Original. Gates, Diff
-und Fingerprints laufen im Worktree — fremde Aenderungen im Haupt-Repo stoeren den Task nicht. Aufraeumen nach `done`:
-`git -C <main_repo> worktree remove <worktree>` (+ `git branch -d stage/<task_id>`).
+`stage(op=start, worktree=true, repo=/pfad)` legt `~/.hermes/plugin-data/agentiker-stage/worktrees/<task_id>` (mit `plan_id`: `<plan_id>__<task_id>`) auf
+Branch `stage/<task_id>` (mit `plan_id`: `stage/<plan_id>__<task_id>`) an; `state.repo` zeigt auf das Worktree, `state.main_repo` auf das Original. Gates, Diff
+und Fingerprints laufen im Worktree — fremde Aenderungen im Haupt-Repo stoeren den Task nicht. Aufraeumen nach `done`/`abort`:
+`stage(op=cleanup task_id=...)` entfernt Worktree + Branch (`git worktree remove`, `git branch -D`); oder manuell
+`git -C <main_repo> worktree remove <worktree>` (+ `git branch -d <branch>`).
 
 ## Daten
 

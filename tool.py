@@ -21,6 +21,7 @@ from .state import (
     load_state,
     now_iso,
     save_state,
+    validate_ids,
 )
 from .state import (
     abort as abort_state,
@@ -31,7 +32,7 @@ from .state import (
 
 OPS = (
     "start", "current", "brief", "gate", "advance", "back", "review", "lesson",
-    "status", "abort", "handoff",
+    "status", "abort", "handoff", "cleanup",
 )
 
 STAGE_SCHEMA = {
@@ -39,7 +40,7 @@ STAGE_SCHEMA = {
     "description": (
         "Stage-Gate fuer Code-Aufgaben: Stufen-State-Machine mit ausfuehrbaren Gates "
         "(verify, Pfad-Ownership, stale) und Briefing. Ops: start/current/brief/gate/"
-        "advance/back/review/status/abort/handoff. worktree=true legt ein eigenes git worktree an."
+        "advance/back/review/lesson/status/abort/handoff/cleanup. worktree=true legt ein eigenes git worktree an."
     ),
     "parameters": {
         "type": "object",
@@ -82,6 +83,7 @@ def _resolve_task(args: dict) -> tuple[str | None, str]:
 
 
 def _load_plan(plan_id: str) -> dict:
+    validate_ids(plan_id=plan_id)
     path = plans_dir() / f"{plan_id}.json"
     if not path.exists():
         raise StageError(f"Plan nicht gefunden: {path}")
@@ -113,7 +115,7 @@ def _write_brief(state: dict) -> Path:
     return path
 
 
-def _prepare_worktree(task_id: str, plan_id: str | None, repo: str) -> tuple[str, str | None]:
+def _prepare_worktree(task_id: str, plan_id: str | None, repo: str) -> tuple[str, str | None, str]:
     """Legt ein eigenes git worktree + Branch fuer den Task an (parallele Tasks, kein Shared Tree)."""
     if not repo or not Path(repo).is_dir():
         raise StageError("worktree=true braucht ein lokales Git-Repo (repo=...)")
@@ -121,14 +123,16 @@ def _prepare_worktree(task_id: str, plan_id: str | None, repo: str) -> tuple[str
     if not head:
         raise StageError("worktree=true braucht mindestens einen Commit im Repo")
     safe = re.sub(r"[^A-Za-z0-9._-]+", "-", task_id).strip("-") or "task"
+    safe_plan = re.sub(r"[^A-Za-z0-9._-]+", "-", plan_id or "").strip("-")
     root = data_dir() / "worktrees"
     root.mkdir(parents=True, exist_ok=True)
-    path = root / (f"{plan_id}__{safe}" if plan_id else safe)
-    branch = f"stage/{safe}"
+    name = f"{safe_plan}__{safe}" if safe_plan else safe
+    path = root / name
+    branch = f"stage/{name}"
     rc, out = git_cmd(repo, ["worktree", "add", "-q", "-b", branch, str(path)])
     if rc != 0:
         raise StageError(f"git worktree add fehlgeschlagen: {(out or '').strip()[:200]}")
-    return str(path), head
+    return str(path), head, branch
 
 
 def _op_start(args: dict) -> dict:
@@ -158,9 +162,10 @@ def _op_start(args: dict) -> dict:
         raise StageError(f"State existiert bereits fuer {task_id!r} — stage op=status/abort")
     base_head = git_head(repo)
     worktree: str | None = None
+    worktree_branch: str | None = None
     main_repo = repo
     if args.get("worktree"):
-        worktree, base_head = _prepare_worktree(task_id, plan_id, repo)
+        worktree, base_head, worktree_branch = _prepare_worktree(task_id, plan_id, repo)
         repo = worktree
     state = create_state(
         task_id, plan_id=plan_id, grade=grade, goal=goal,
@@ -169,6 +174,7 @@ def _op_start(args: dict) -> dict:
     state["base_head"] = base_head
     if worktree:
         state["worktree"] = worktree
+        state["worktree_branch"] = worktree_branch
         state["main_repo"] = main_repo
     save_state(state)
     _write_brief(state)
@@ -435,6 +441,35 @@ def _op_handoff(args: dict) -> dict:
     return {"ok": True, "op": "handoff", "path": str(path)}
 
 
+def _op_cleanup(args: dict) -> dict:
+    """Entfernt das Task-Worktree und den stage-Branch (nur nach done/abort)."""
+    state = load_state(*_resolve_task(args))
+    if state["status"] == "active":
+        raise StageError("Task ist aktiv — cleanup erst nach done/abort")
+    removed: list[str] = []
+    wt = state.get("worktree")
+    branch = state.get("worktree_branch") or ""
+    main_repo = state.get("main_repo") or ""
+    if main_repo and (wt or branch):
+        if wt:
+            wt_path = Path(str(wt))
+            if wt_path.exists():
+                rc, out = git_cmd(main_repo, ["worktree", "remove", str(wt)])
+                if rc != 0 and wt_path.exists():
+                    rc, out = git_cmd(main_repo, ["worktree", "remove", "--force", str(wt)])
+                if rc != 0 and wt_path.exists():
+                    raise StageError(f"worktree nicht entfernbar: {(out or '').strip()[:200]}")
+            else:
+                git_cmd(main_repo, ["worktree", "prune"])
+            removed.append(str(wt))
+        if branch:
+            git_cmd(main_repo, ["branch", "-D", branch])
+    state["worktree"] = None
+    state["worktree_branch"] = None
+    save_state(state)
+    return {"ok": True, "op": "cleanup", "task_id": state["task_id"], "removed": removed}
+
+
 _HANDLERS: dict[str, Any] = {
     "start": _op_start,
     "current": _op_current,
@@ -447,6 +482,7 @@ _HANDLERS: dict[str, Any] = {
     "status": _op_status,
     "abort": _op_abort,
     "handoff": _op_handoff,
+    "cleanup": _op_cleanup,
 }
 
 
