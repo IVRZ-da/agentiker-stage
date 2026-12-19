@@ -19,6 +19,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 | `lesson` | Findings high/medium aus `REVIEW.md` -> `LESSON.md` + `skill_patch`-Text |
 | `handoff` | schreibt `HANDOFF.md` (Stand, letztes Gate, naechster Schritt) |
 | `cleanup` | entfernt das Worktree + den `stage/...`-Branch eines Tasks (nur nach `done`/`abort`) |
+| `restart` | startet einen `aborted`/`done` Task neu (alter Stand unter `archive-<ts>/`, nur nicht bei aktiv) |
 
 Bei allen Ops ausser `start` ist `task_id` optional: ohne Angabe greift der aktive Task aus `active.json`. Der Banner des `pre_llm_call`-Hooks nennt den naechsten Befehl passend zum Gate (`gate` bei offenem/rotem Gate, `advance` bei gruenem Gate).
 

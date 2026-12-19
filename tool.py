@@ -32,7 +32,7 @@ from .state import (
 
 OPS = (
     "start", "current", "brief", "gate", "advance", "back", "review", "lesson",
-    "status", "abort", "handoff", "cleanup",
+    "status", "abort", "handoff", "cleanup", "restart",
 )
 
 STAGE_SCHEMA = {
@@ -40,7 +40,7 @@ STAGE_SCHEMA = {
     "description": (
         "Stage-Gate fuer Code-Aufgaben: Stufen-State-Machine mit ausfuehrbaren Gates "
         "(verify, Pfad-Ownership, stale) und Briefing. Ops: start/current/brief/gate/"
-        "advance/back/review/lesson/status/abort/handoff/cleanup. worktree=true legt ein eigenes git worktree an."
+        "advance/back/review/lesson/status/abort/handoff/cleanup/restart. worktree=true legt ein eigenes git worktree an."
     ),
     "parameters": {
         "type": "object",
@@ -470,6 +470,38 @@ def _op_cleanup(args: dict) -> dict:
     return {"ok": True, "op": "cleanup", "task_id": state["task_id"], "removed": removed}
 
 
+def _op_restart(args: dict) -> dict:
+    """Startet einen abgebrochenen/erledigten Task neu; alte Dateien wandern nach archive-<ts>/."""
+    state = load_state(*_resolve_task(args))
+    if state["status"] == "active":
+        raise StageError("Task ist noch aktiv — kein restart (erst abort oder abschliessen)")
+    folder = task_dir(state)
+    stamp = now_iso().replace(":", "").replace("-", "")
+    archive = folder / f"archive-{stamp}"
+    try:
+        archive.mkdir(parents=True, exist_ok=True)
+        for item in list(folder.iterdir()):
+            if item.name == ".lock" or item == archive:
+                continue
+            item.replace(archive / item.name)
+    except OSError as exc:
+        raise StageError(f"restart-Archiv fehlgeschlagen: {exc}") from exc
+    restart_args = dict(args)
+    restart_args["task_id"] = state["task_id"]
+    if state.get("plan_id"):
+        restart_args.setdefault("plan_id", state.get("plan_id"))
+    restart_args.setdefault("grade", state.get("grade") or "M")
+    restart_args.setdefault("goal", state.get("goal") or "")
+    restart_args.setdefault("files", list(state.get("files") or []))
+    restart_args.setdefault("globs", list(state.get("globs") or []))
+    restart_args.setdefault("verify", state.get("verify") or "")
+    restart_args.setdefault("repo", state.get("main_repo") or state.get("repo") or "")
+    result = _op_start(restart_args)
+    result["restarted"] = True
+    result["archived"] = str(archive)
+    return result
+
+
 _HANDLERS: dict[str, Any] = {
     "start": _op_start,
     "current": _op_current,
@@ -483,6 +515,7 @@ _HANDLERS: dict[str, Any] = {
     "abort": _op_abort,
     "handoff": _op_handoff,
     "cleanup": _op_cleanup,
+    "restart": _op_restart,
 }
 
 

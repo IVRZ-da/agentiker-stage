@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.8] — 2026-12-19
+
+### op `restart` fuer abgebrochene/erledigte Tasks
+`stage(op=restart)` archiviert den alten Task-Ordner nach `archive-<ts>/` und startet den Task mit altem
+grade/files/globs/verify/repo/goal neu (nur wenn Status nicht `active`). Regressionstest:
+`test_restart_op_after_abort`.
+
 ## [0.4.7] — 2026-12-19
 
 ### Worktree-Hygiene: sanitisierte IDs, Branch mit plan_id, op `cleanup`

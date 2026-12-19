@@ -115,6 +115,22 @@ def test_abort_requires_reason_and_sets_status():
     assert result["ok"] and result["status"] == "aborted"
 
 
+def test_restart_op_after_abort(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    call(op="abort", task_id="t1", reason="reset")
+    restarted = call(op="restart", task_id="t1")
+    assert restarted["ok"] and restarted["stage"] == "implement"
+    assert restarted["restarted"] is True
+    state = load_state(None, "t1")
+    assert state["status"] == "active" and state["stage"] == "implement"
+    archived = Path(restarted["archived"])
+    assert archived.is_dir() and (archived / "state.json").exists()
+    again = call(op="restart", task_id="t1")
+    assert again["ok"] is False and "aktiv" in again["error"]
+
+
 def test_handoff_writes_file():
     call(op="start", task_id="t1", grade="S")
     result = call(op="handoff", task_id="t1")
