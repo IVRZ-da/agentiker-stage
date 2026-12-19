@@ -40,6 +40,18 @@ zum naechsten gruenen Gate blockiert. Hooks (warn-Modus): `pre_llm_call` Banner,
 Die Hooks der P1 blocken nichts (kein Veto): der `pre_verify`-Nudge ist durch `agent.max_verify_nudges`
 begrenzt, `post_tool_call` setzt nach Edits nur `stale`.
 
+## Beispiel: Grade L
+
+```
+stage op=start  task_id=l1 grade=L repo=/pfad/zum/repo files=["README.md","CHANGELOG.md"] verify="pytest -q" goal="..."
+# understand: NOTES.md in den Task-Ordner schreiben, dann stage op=gate + stage op=advance
+# design:     DESIGN.md in den Task-Ordner, dann gate + advance
+# implement:  Diff nur in deklarierten Pfaden, dann gate + advance
+# verify:     gate fuehrt den verify-Command aus, dann advance
+# review:     frischer Kontext schreibt REVIEW.md in den Task-Ordner ("verdict: pass"), dann gate + advance
+# release:    CHANGELOG.md aendern, dann gate + advance  ->  done
+```
+
 ## Daten
 
 - State + Deliverables: `~/.hermes/plugin-data/agentiker-stage/<plan_id|manual>/<task_id>/`

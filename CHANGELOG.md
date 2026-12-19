@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+Doku: README-Abschnitt `Beispiel: Grade L` (6-stufiger L-Ablauf, kein Code).
+
 ## [0.1.1] — 2026-12-19
 
 ### `stage` op `back` (Befund aus dem P1-Abnahmelauf)
