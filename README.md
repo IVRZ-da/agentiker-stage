@@ -36,6 +36,8 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 Nach einem Gate bricht jede Dateiaenderung den Fingerprint: der State wird `stale`, `advance` ist bis
 zum naechsten gruenen Gate blockiert. Hooks (warn-Modus): `pre_llm_call` Banner, `pre_verify` Nudge,
 `post_tool_call` setzt `stale` nach Edits.
+Die Hooks der P1 blocken nichts (kein Veto): der `pre_verify`-Nudge ist durch `agent.max_verify_nudges`
+begrenzt, `post_tool_call` setzt nach Edits nur `stale`.
 
 ## Daten
 
