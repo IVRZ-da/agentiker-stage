@@ -156,3 +156,10 @@ def test_tree_fingerprint_ignores_unrelated_files(repo):
     (repo / "b.py").write_text("print('b')\n")
     assert gates.tree_fingerprint(str(repo), ["a.py"], []) == fp1
     assert state["stage"] == "verify"
+
+
+def test_collect_diff_includes_untracked(repo):
+    (repo / "neu.py").write_text("print('neu')\n")
+    digest = gates.collect_diff(str(repo), gates.git_head(str(repo)))
+    assert "neu.py" in digest["files"]
+    assert "+print('neu')" in digest["diff"]

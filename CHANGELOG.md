@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.2] — 2026-12-19
+
+### Review-Diff enthaelt untracked Dateien
+`collect_diff` (op `review`) haengt die untracked (nicht ignorierten) Dateien per `git diff --no-index`
+an den Diff. Vorher fehlten neue Dateien im Review, obwohl `changed_paths` sie listete. Regressionstest:
+`tests/test_gates.py::test_collect_diff_includes_untracked`.
+
 ## [0.4.1] — 2026-12-19
 
 ### `back` leert Gates ab Zielstufe

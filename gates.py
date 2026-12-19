@@ -118,14 +118,34 @@ def changed_paths(repo: str | None, base_head: str | None = None) -> list[str]:
     return sorted(set(paths))
 
 
+def untracked_paths(repo: str | None) -> list[str]:
+    """Untracked Dateien (nicht ignoriert), repo-relativ."""
+    if not repo or not Path(repo).is_dir():
+        return []
+    rc, out = _git(repo, ["ls-files", "--others", "--exclude-standard"])
+    if rc != 0:
+        return []
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
 def collect_diff(repo: str, base_head: str | None, max_chars: int = 4000) -> dict:
-    """Unified Diff base_head..Working Tree (sonst HEAD..WT) fuer Review-Payloads."""
+    """Unified Diff base_head..Working Tree (sonst HEAD..WT) inkl. untracked Dateien fuer Review-Payloads."""
     if not repo or not Path(repo).is_dir():
         return {"files": [], "diff": "", "truncated": False, "bytes": 0}
     ref = base_head or "HEAD"
     rc, out = _git(repo, ["diff", ref], timeout=30.0)
     if rc != 0:
         out = ""
+    untracked = untracked_paths(repo)
+    if untracked:
+        parts = [out] if out else []
+        for rel in untracked[:50]:
+            _, extra = _git(repo, ["diff", "--no-index", "--", os.devnull, rel], timeout=15.0)
+            if extra:
+                parts.append(extra)
+        if len(untracked) > 50:
+            parts.append(f"\n... ({len(untracked) - 50} weitere untracked Dateien nicht im Diff)\n")
+        out = "".join(parts)
     truncated = len(out) > max_chars
     diff = out[:max_chars] + ("\n... (gekuerzt)\n" if truncated else "")
     return {"files": changed_paths(repo, base_head), "diff": diff, "truncated": truncated, "bytes": len(out)}
