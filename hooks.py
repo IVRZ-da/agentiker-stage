@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 from pathlib import Path
 from typing import Any
 
 from .brief import banner_text
-from .gates import allowed
-from .state import load_active, save_state
+from .gates import allowed, load_config
+from .paths import task_dir
+from .state import load_active, now_iso, save_state
 
 EDIT_TOOLS = frozenset({"patch", "write_file", "code_edit", "delete_file"})
 _PATH_KEYS = ("path", "file_path", "file", "filename", "target_path")
@@ -64,6 +66,8 @@ def on_pre_llm_call(**kwargs: Any) -> str | None:
         state = load_active()
         if not state:
             return None
+        if load_config(state.get("repo")).get("strictness") == "off":
+            return None
         return banner_text(state)
     except Exception:
         return None
@@ -75,6 +79,9 @@ def on_pre_verify(**kwargs: Any) -> dict | None:
         state = load_active()
         if not state:
             return None
+        cfg = load_config(state.get("repo"))
+        if cfg.get("strictness") == "off":
+            return None
         stage = state.get("stage")
         if stage not in ("implement", "verify"):
             return None
@@ -84,13 +91,13 @@ def on_pre_verify(**kwargs: Any) -> dict | None:
         if gate.get("status") == "pass" and not state.get("stale"):
             return None
         status = gate.get("status", "offen")
-        return {
-            "action": "continue",
-            "message": (
-                f"Stage-Gate: Stufe {stage!r} ist offen (status={status}). "
-                "stage(op=gate) laufen lassen, bei gruenem Gate stage(op=advance)."
-            ),
-        }
+        message = (
+            f"Stage-Gate: Stufe {stage!r} ist offen (status={status}). "
+            "stage(op=gate) laufen lassen, bei gruenem Gate stage(op=advance)."
+        )
+        if cfg.get("strictness") == "enforce":
+            return {"decision": "block", "reason": message}
+        return {"action": "continue", "message": message}
     except Exception:
         return None
 
@@ -103,6 +110,8 @@ def on_post_tool_call(**kwargs: Any) -> None:
             return None
         state = load_active()
         if not state or state.get("stale"):
+            return None
+        if load_config(state.get("repo")).get("strictness") == "off":
             return None
         verify = (state.get("gates") or {}).get("verify") or {}
         if verify.get("status") != "pass":
@@ -125,6 +134,59 @@ def on_post_tool_call(**kwargs: Any) -> None:
                 return None
         state["stale"] = True
         state["stale_reason"] = f"Datei-Edit via {tool} nach dem verify-Gate"
+        save_state(state)
+    except Exception:
+        return None
+    return None
+
+
+def _extract_review(summary: str) -> dict | None:
+    """JSON-Review-Objekt aus der Subagent-Antwort ziehen (auch mit Text/Code-Fence drumherum)."""
+    start = summary.find("{")
+    end = summary.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(summary[start:end + 1])
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or "verdict" not in data:
+        return None
+    return data
+
+
+def on_subagent_stop(**kwargs: Any) -> None:
+    """Review-Antwort eines Subagenten (JSON in child_summary) -> REVIEW.md + state.review."""
+    try:
+        state = load_active()
+        if not state or state.get("status") != "active" or state.get("stage") != "review":
+            return None
+        data = _extract_review(str(kwargs.get("child_summary") or ""))
+        if not data:
+            return None
+        token = str(data.get("verdict") or "").strip().lower()
+        if token not in ("pass", "changes"):
+            return None
+        findings = data.get("findings") if isinstance(data.get("findings"), list) else []
+        lines = [
+            f"# REVIEW — {state['task_id']} (frischer Kontext, Subagent)", "",
+            f"## Verdict: {token}", "",
+        ]
+        if findings:
+            for item in findings[:50]:
+                if isinstance(item, dict):
+                    lines.append(
+                        f"- {item.get('file', '-')}:{item.get('line', '?')} "
+                        f"[{item.get('severity', '-')}] {item.get('text', '')}"
+                    )
+        else:
+            lines.append("Keine Findings.")
+        path = task_dir(state) / "REVIEW.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        state["review"] = {
+            "verdict": token, "findings": len(findings), "source": "subagent_stop", "at": now_iso(),
+        }
         save_state(state)
     except Exception:
         return None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -37,6 +38,32 @@ def parse_verdict(text: str) -> tuple[str | None, str | None]:
     if match:
         return "changes", match.group(1).lower()
     return None, None
+
+
+_CONFIG_DEFAULTS = {"strictness": "warn", "grade": "", "verify": "", "skip_paths": []}
+
+
+def load_config(repo: str | None) -> dict:
+    """Repo-Config `<repo>/.stage.json` (optional): strictness, grade, verify, skip_paths."""
+    defaults = dict(_CONFIG_DEFAULTS)
+    defaults["skip_paths"] = []
+    if not repo or not Path(repo).is_dir():
+        return defaults
+    path = Path(repo) / ".stage.json"
+    try:
+        if not path.is_file():
+            return defaults
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        data = loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        return defaults
+    cfg = dict(defaults)
+    cfg.update({k: v for k, v in data.items() if k in _CONFIG_DEFAULTS})
+    if cfg["strictness"] not in ("off", "warn", "enforce"):
+        cfg["strictness"] = "warn"
+    if not isinstance(cfg["skip_paths"], list):
+        cfg["skip_paths"] = []
+    return cfg
 
 
 def _git(repo: str, args: list[str], timeout: float = 20.0) -> tuple[int, str]:
@@ -188,6 +215,9 @@ def _implement_gate(state: dict) -> tuple[str, str, dict]:
     files = state.get("files") or []
     globs = state.get("globs") or []
     changed = changed_paths(repo, state.get("base_head"))
+    skip = [str(p) for p in load_config(repo).get("skip_paths") or []]
+    if skip:
+        changed = [p for p in changed if not any(fnmatch.fnmatch(p, pat) for pat in skip)]
     if not files and not globs:
         if changed:
             return "pass", "keine Pfad-Beschraenkung deklariert", {"changed": changed[:20]}

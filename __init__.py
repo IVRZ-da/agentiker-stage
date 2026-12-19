@@ -27,5 +27,6 @@ def register(ctx: PluginContext) -> None:
         ctx.register_hook("pre_llm_call", hooks.on_pre_llm_call)
         ctx.register_hook("pre_verify", hooks.on_pre_verify)
         ctx.register_hook("post_tool_call", hooks.on_post_tool_call)
+        ctx.register_hook("subagent_stop", hooks.on_subagent_stop)
     except Exception as exc:
         logger.warning("stage: Hooks nicht registrierbar: %s", exc)

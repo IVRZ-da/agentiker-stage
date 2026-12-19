@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.4.0] — 2026-12-19
+
+### Repo-Config `.stage.json` + strictness
+Optional im Repo-Root: `strictness` (`off|warn|enforce`), `grade` (Default), `verify` (Fallback), `skip_paths`
+(Globs, die das implement-Gate ausfiltert). Default `warn`. `enforce`: `pre_verify` antwortet
+`{"decision": "block", "reason": ...}` statt `continue`. `off`: keine Hooks (kein Banner, kein Nudge, kein stale,
+kein subagent_stop). `stage(op=advance, force_reason="...")` ueberspringt offenes/rotes Gate oder stale und loggt
+`forced: true` + History-Eintrag `by: force`.
+
+### subagent_stop-Hook: Review-Ergebnis automatisch einsammeln
+Ist der aktive Task auf Stufe `review`, liest der Hook die Subagent-Antwort (`child_summary`) auf ein JSON-Objekt
+mit `verdict` (pass|changes) und `findings`, schreibt `REVIEW.md` (canonical `## Verdict: ...`, Findings als
+`- file:line [severity] text`) und `state.review = {verdict, findings, source, at}`. Nicht-JSON und andere Stufen
+werden ignoriert. `provides_hooks` um `subagent_stop` ergaenzt.
+
+### op `lesson`
+`stage(op=lesson)` uebernimmt Findings high|medium aus `REVIEW.md` nach `LESSON.md` und liefert den
+`skill_patch`-Text (`## Lessons (<task_id>)`) zur Uebernahme ins Skill; low-Findings fallen raus.
+
+### Tests/E2E
+`tests/test_p4.py`: Config-Fallbacks, skip_paths, strictness warn/enforce/off, force_reason, subagent_stop
+(changes/pass/non-JSON/andere Stufe), lesson-Filter, E2E plan_id+worktree+review. Gesamt 89 Tests.
+
 ## [0.3.0] — 2026-12-19
 
 ### op `review`: Delegate-Payload fuer Clean-Context-Review

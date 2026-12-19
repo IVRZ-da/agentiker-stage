@@ -1,0 +1,141 @@
+"""P4: Repo-Config/strictness/force_reason, subagent_stop-Hook, op lesson, E2E."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from stage import gates, hooks
+from stage.paths import plans_dir, task_dir
+from stage.state import create_state, load_state, save_state
+from stage.tool import stage_tool
+
+
+def call(**args):
+    return json.loads(stage_tool(args))
+
+
+def _write_cfg(repo, data):
+    (repo / ".stage.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+# --- t1: Config / strictness / force_reason ---------------------------------
+
+
+def test_config_grade_verify_fallback(repo):
+    _write_cfg(repo, {"grade": "S", "verify": "true"})
+    call(op="start", task_id="t1", repo=str(repo), files=["a.py"])
+    state = load_state(None, "t1")
+    assert state["grade"] == "S" and state["verify"] == "true"
+
+
+def test_config_skip_paths_ignored(repo):
+    _write_cfg(repo, {"skip_paths": ["*.lock", ".stage.json"]})
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    (repo / "deps.lock").write_text("x\n")
+    gate = call(op="gate", task_id="t1")
+    assert gate["status"] == "pass"
+    assert "deps.lock" not in gate["evidence"]["changed"]
+
+
+def test_strictness_warn_enforce_off(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    warn = hooks.on_pre_verify(changed_paths=["a.py"])
+    assert warn["action"] == "continue"
+    _write_cfg(repo, {"strictness": "enforce"})
+    block = hooks.on_pre_verify(changed_paths=["a.py"])
+    assert block["decision"] == "block" and "offen" in block["reason"]
+    _write_cfg(repo, {"strictness": "off"})
+    assert hooks.on_pre_verify(changed_paths=["a.py"]) is None
+    assert hooks.on_pre_llm_call() is None
+
+
+def test_force_reason_advances_and_logs(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    forced = call(op="advance", task_id="t1", force_reason="Hotfix, Chef hat zugestimmt")
+    assert forced["ok"] and forced["forced"] is True and forced["stage"] == "verify"
+    state = load_state(None, "t1")
+    assert state["gates"]["implement"]["status"] == "pass"
+    assert state["gates"]["implement"]["evidence"]["forced"] is True
+    assert any(h.get("by") == "force" for h in state["history"])
+
+
+# --- t2: subagent_stop hook --------------------------------------------------
+
+
+def _review_ready():
+    state = create_state("t1", grade="M")
+    state["stage"] = "review"
+    save_state(state)
+    return state
+
+
+def test_subagent_stop_writes_review_changes_and_gate_fails():
+    state = _review_ready()
+    summary = json.dumps({"verdict": "changes", "findings": [
+        {"file": "a.py", "line": 3, "severity": "high", "text": "Guard fehlt"}]})
+    hooks.on_subagent_stop(child_summary=summary)
+    text = (task_dir(state) / "REVIEW.md").read_text(encoding="utf-8")
+    assert "## Verdict: changes" in text and "Guard fehlt" in text
+    assert gates.check_gate(state, "review")[0] == "fail"
+    assert load_state(None, "t1")["review"]["findings"] == 1
+
+
+def test_subagent_stop_pass_and_ignores_non_json():
+    state = _review_ready()
+    hooks.on_subagent_stop(child_summary="Fertig, alles gut.")
+    assert not (task_dir(state) / "REVIEW.md").exists()
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "findings": []}))
+    assert gates.check_gate(state, "review")[0] == "pass"
+
+
+def test_subagent_stop_ignores_other_stages():
+    state = create_state("t1", grade="S")
+    save_state(state)
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "findings": []}))
+    assert not (task_dir(state) / "REVIEW.md").exists()
+
+
+# --- t3: op lesson ----------------------------------------------------------
+
+
+def test_lesson_filters_medium_plus():
+    state = _review_ready()
+    (task_dir(state) / "REVIEW.md").write_text(
+        "# REVIEW\nVerdict: changes\n"
+        "- a.py:1 [high] Guard fehlt\n"
+        "- a.py:2 [low] Stil\n"
+        "- a.py:3 [medium] Test fehlt\n",
+        encoding="utf-8",
+    )
+    result = call(op="lesson", task_id="t1")
+    assert result["ok"] and result["count"] == 2
+    assert "Guard fehlt" in result["lesson"] and "Stil" not in result["lesson"]
+    assert Path(result["path"]).exists()
+
+
+def test_lesson_without_review_errors():
+    call(op="start", task_id="t1", grade="S")
+    result = call(op="lesson", task_id="t1")
+    assert result["ok"] is False and "REVIEW.md" in result["error"]
+
+
+# --- t4: E2E plan_id + worktree + review -----------------------------------
+
+
+def test_e2e_plan_id_worktree_review(repo):
+    folder = plans_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "plan9.json").write_text(json.dumps({
+        "plan_id": "plan9", "repo": str(repo),
+        "tasks": {"t5": {"id": "t5", "name": "Fix", "files": ["a.py"], "verify": "true"}},
+    }), encoding="utf-8")
+    started = call(op="start", task_id="t5", plan_id="plan9", grade="S", worktree=True)
+    assert started["ok"] and started["worktree"] and started["repo"] == started["worktree"]
+    worktree = Path(started["worktree"])
+    (worktree / "a.py").write_text("print('e2e')\n")
+    assert call(op="gate", task_id="t5", plan_id="plan9")["status"] == "pass"
+    review = call(op="review", task_id="t5", plan_id="plan9")
+    assert review["ok"] and "a.py" in review["files"] and "print('e2e')" in review["delegate_block"]

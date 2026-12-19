@@ -9,7 +9,7 @@ from typing import Any
 
 from .brief import DELIVERABLES, render_brief
 from .gates import _git as git_cmd
-from .gates import collect_diff, git_head, refresh_stale, run_gate
+from .gates import collect_diff, git_head, load_config, refresh_stale, run_gate
 from .paths import data_dir, plans_dir, state_path, task_dir
 from .state import (
     StageError,
@@ -27,7 +27,7 @@ from .state import (
 )
 
 OPS = (
-    "start", "current", "brief", "gate", "advance", "back", "review",
+    "start", "current", "brief", "gate", "advance", "back", "review", "lesson",
     "status", "abort", "handoff",
 )
 
@@ -53,6 +53,7 @@ STAGE_SCHEMA = {
             "reason": {"type": "string"},
             "target": {"type": "string"},
             "worktree": {"type": "boolean"},
+            "force_reason": {"type": "string"},
         },
         "required": ["op"],
     },
@@ -118,7 +119,7 @@ def _op_start(args: dict) -> dict:
     if not task_id:
         raise StageError("task_id fehlt")
     plan_id = args.get("plan_id") or None
-    grade = args.get("grade") or "M"
+    grade = args.get("grade") or ""
     files = list(args.get("files") or [])
     globs = list(args.get("globs") or [])
     verify = args.get("verify") or ""
@@ -133,6 +134,9 @@ def _op_start(args: dict) -> dict:
                 files = list(task.get("files") or [])
             verify = verify or (task.get("verify") or "")
             goal = goal or (task.get("name") or "")
+    cfg = load_config(repo)
+    grade = str(grade or cfg.get("grade") or "M").upper()
+    verify = verify or str(cfg.get("verify") or "")
     if state_path(plan_id, task_id).exists():
         raise StageError(f"State existiert bereits fuer {task_id!r} — stage op=status/abort")
     base_head = git_head(repo)
@@ -199,7 +203,23 @@ def _op_gate(args: dict) -> dict:
 def _op_advance(args: dict) -> dict:
     state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
     refresh_stale(state)
-    if state.get("stale"):
+    force = str(args.get("force_reason") or "").strip()
+    forced = False
+    if force:
+        gate = (state.get("gates") or {}).get(state["stage"]) or {}
+        if gate.get("status") != "pass" or state.get("stale"):
+            state.setdefault("gates", {})[state["stage"]] = {
+                "status": "pass", "reason": f"forced: {force}",
+                "evidence": {"forced": True, "at": now_iso()},
+            }
+            state["stale"] = False
+            state["stale_reason"] = None
+            state["gate_fingerprint"] = None
+            state["history"].append(
+                {"at": now_iso(), "by": "force", "stage": state["stage"], "reason": force}
+            )
+            forced = True
+    elif state.get("stale"):
         save_state(state)
     advance_state(state)
     save_state(state)
@@ -208,6 +228,7 @@ def _op_advance(args: dict) -> dict:
     return {
         "ok": True, "op": "advance", "task_id": state["task_id"],
         "stage": state["stage"], "status": state["status"], "stages": state["stages"],
+        "forced": forced,
     }
 
 
@@ -315,6 +336,33 @@ def _op_review(args: dict) -> dict:
     }
 
 
+def _op_lesson(args: dict) -> dict:
+    """REVIEW.md-Findings >= medium -> LESSON.md + Skill-Patch-Vorschlag."""
+    state = load_state(args.get("plan_id") or None, str(args.get("task_id") or ""))
+    review = task_dir(state) / "REVIEW.md"
+    if not review.exists():
+        raise StageError("REVIEW.md fehlt — erst Review einsammeln")
+    text = review.read_text(encoding="utf-8", errors="replace")
+    lessons: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.startswith("- "):
+            continue
+        match = re.search(r"\[(high|medium|low)\]", line, re.IGNORECASE)
+        if not match or match.group(1).lower() not in ("high", "medium"):
+            continue
+        lessons.append(line[2:].strip())
+    body = "\n".join(f"- {item}" for item in lessons) if lessons else "Keine Findings >= medium."
+    content = f"# LESSON — {state['task_id']}\n\n{body}\n"
+    path = task_dir(state) / "LESSON.md"
+    path.write_text(content, encoding="utf-8")
+    patch_text = f"## Lessons ({state['task_id']})\n\n" + (body if lessons else "- keine")
+    return {
+        "ok": True, "op": "lesson", "task_id": state["task_id"], "count": len(lessons),
+        "path": str(path), "lesson": content, "skill_patch": patch_text,
+    }
+
+
 def _op_status(args: dict) -> dict:
     tasks = []
     for state in list_states():
@@ -368,6 +416,7 @@ _HANDLERS: dict[str, Any] = {
     "advance": _op_advance,
     "back": _op_back,
     "review": _op_review,
+    "lesson": _op_lesson,
     "status": _op_status,
     "abort": _op_abort,
     "handoff": _op_handoff,

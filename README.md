@@ -11,11 +11,12 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 | `current` | kompakter Stand: Stufe, Gate, stale, Deliverable, naechster Schritt |
 | `brief` | schreibt `BRIEFING.md` der aktuellen Stufe und gibt den Text zurueck |
 | `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
-| `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done` |
+| `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done`; `force_reason="..."` erzwingt und loggt (`forced: true`) |
 | `back` | eine Stufe zurueck (`reason` noetig), max 2x pro Task; Default `review -> implement`, `target="<stufe>"` fuer jede fruehere Stufe |
 | `status` | alle States (Stufe, Gate, stale) |
 | `abort` | `reason` noetig; Status `aborted` |
 | `review` | erzeugt Delegate-Payload fuer Clean-Context-Review: `delegate_block` (tool_call-Block) + `REVIEW_PROMPT.md` |
+| `lesson` | Findings high/medium aus `REVIEW.md` -> `LESSON.md` + `skill_patch`-Text |
 | `handoff` | schreibt `HANDOFF.md` (Stand, letztes Gate, naechster Schritt) |
 
 ## Stufen und Gates
@@ -39,7 +40,7 @@ Nach einem Gate bricht jede Dateiaenderung den Fingerprint: der State wird `stal
 zum naechsten gruenen Gate blockiert. Hooks (warn-Modus): `pre_llm_call` Banner, `pre_verify` Nudge,
 `post_tool_call` setzt `stale` nach Edits.
 Die Hooks der P1 blocken nichts (kein Veto): der `pre_verify`-Nudge ist durch `agent.max_verify_nudges`
-begrenzt, `post_tool_call` setzt nach Edits nur `stale`. Seit 0.2.0 ist `post_tool_call` pfad-gescopet:
+begrenzt, `post_tool_call` setzt nach Edits nur `stale`. `subagent_stop` sammelt die Review-Antwort eines Subagenten (JSON in `child_summary`) ein und schreibt `REVIEW.md` + `state.review` (nur in Stufe `review`). Seit 0.2.0 ist `post_tool_call` pfad-gescopet:
 `stale` nur bei Edits an deklarierten Pfaden im Task-Repo (ohne Pfadangaben in den Args konservativ).
 Seit 0.2.0 merkt sich `start` den `base_head` (HEAD beim Start); Gates zaehlen Working-Tree-Aenderungen
 UND Commits seit `base_head` — ein Commit vor dem Gate macht `implement`/`release` nicht mehr rot.
@@ -55,6 +56,16 @@ stage op=start  task_id=l1 grade=L repo=/pfad/zum/repo files=["README.md","CHANG
 # review:     frischer Kontext schreibt REVIEW.md in den Task-Ordner ("verdict: pass"), dann gate + advance
 # release:    CHANGELOG.md aendern, dann gate + advance  ->  done
 ```
+
+## Konfiguration `.stage.json` (optional, Repo-Root)
+
+| Key | Bedeutung |
+|---|---|
+| `strictness` | `off` (keine Hooks) · `warn` (Default: Banner/Nudge/stale) · `enforce` (`pre_verify` antwortet `decision: block`) |
+| `grade` | Default-Grade fuer `start` ohne `grade` |
+| `verify` | Fallback-Verify-Command, wenn der Task keinen hat |
+| `skip_paths` | Globs (z. B. `*.lock`, `.stage.json`), die das implement-Gate aus `changed` filtert |
+
 
 ## Worktree-Ownership
 
