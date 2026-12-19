@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.4.16] — 2026-12-19
+
+### Abschluss der Haertungs-Serie 0.4.1–0.4.16
+Volle Suite gruen, Coverage-Gate erfuellt (95 % gesamt), Gesamt-Review ueber den Diff seit 0.4.0.
+
 ## [0.4.15] — 2026-12-19
 
 ### Messlauf Mehrschritt-Task
