@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.10] — 2026-12-19
+
+### RMW-Lock fuer State-Updates + status-Filter
+`update_state(plan_id, task_id, mutate)` in `state.py` haelt den Task-Lock ueber load -> mutate -> atomarem
+Write (kein verlorenes Update mehr bei parallelen Aufrufen). `gate`, `advance`, `back` und `abort` laufen
+darueber. `stage(op=status)` filtert optional per `status=active|done|aborted` und `plan_id`.
+Regressionstests: `test_update_state_locked`, `test_status_filter`.
+
 ## [0.4.9] — 2026-12-19
 
 ### verify-Ausfuehrung: Prozessgruppe, Logdatei, Dauer, Timeout pro Aufruf

@@ -152,3 +152,57 @@ def test_list_states_skips_corrupt(tmp_path):
     bad.write_text("{kaputt", encoding="utf-8")
     tasks = st.list_states()
     assert [t["task_id"] for t in tasks] == ["t1"]
+
+
+def test_update_state_locked():
+    import fcntl
+    import threading
+    import time
+
+    from stage import state as st
+    from stage.paths import state_path
+
+    created = st.create_state("t1", grade="S")
+    st.save_state(created)
+    lock_file = state_path(None, "t1").parent / ".lock"
+    done: list[int] = []
+
+    def worker() -> None:
+        def mutate(state: dict) -> int:
+            state["counter"] = int(state.get("counter") or 0) + 1
+            return state["counter"]
+
+        done.append(st.update_state(None, "t1", mutate))
+
+    fh = lock_file.open("w", encoding="utf-8")
+    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    thread = threading.Thread(target=worker)
+    thread.start()
+    time.sleep(0.25)
+    assert done == []                        # wartet auf den Task-Lock
+    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    fh.close()
+    thread.join(timeout=3)
+    assert done == [1]
+    assert st.load_state(None, "t1")["counter"] == 1
+
+    errors: list[Exception] = []
+
+    def bump() -> None:
+        try:
+            for _ in range(10):
+                def mutate(state: dict) -> int:
+                    state["counter"] = int(state.get("counter") or 0) + 1
+                    return state["counter"]
+
+                st.update_state(None, "t1", mutate)
+        except Exception as exc:  # pragma: no cover - nur bei Lock-Fehler
+            errors.append(exc)
+
+    threads = [threading.Thread(target=bump) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    assert not errors
+    assert st.load_state(None, "t1")["counter"] == 41

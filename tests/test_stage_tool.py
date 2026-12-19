@@ -107,6 +107,17 @@ def test_status_lists_tasks():
     assert result["tasks"][0]["task_id"] == "t1"
 
 
+def test_status_filter():
+    call(op="start", task_id="t1", grade="S")
+    call(op="start", task_id="t2", grade="S")
+    call(op="abort", task_id="t2", reason="weg")
+    active = call(op="status", status="active")
+    assert active["count"] == 1 and active["tasks"][0]["task_id"] == "t1"
+    aborted = call(op="status", status="aborted")
+    assert aborted["count"] == 1 and aborted["tasks"][0]["task_id"] == "t2"
+    assert call(op="status")["count"] == 2
+
+
 def test_abort_requires_reason_and_sets_status():
     call(op="start", task_id="t1", grade="S")
     failed = call(op="abort", task_id="t1")

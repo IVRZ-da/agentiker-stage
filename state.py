@@ -136,19 +136,42 @@ def _locked(path: Path):
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
-def save_state(state: dict) -> Path:
-    validate_state(state)
+def _write_unlocked(state: dict) -> Path:
+    """Atomarer Write im bereits gehaltenen Task-Lock."""
     state["updated_at"] = now_iso()
     path = state_path(state.get("plan_id"), state["task_id"])
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(
+        json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+    return path
+
+
+def save_state(state: dict) -> Path:
+    validate_state(state)
+    path = state_path(state.get("plan_id"), state["task_id"])
     with _locked(path):
-        tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
-        tmp.write_text(
-            json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        tmp.replace(path)
+        _write_unlocked(state)
     _sync_active(state)
     return path
+
+
+def update_state(plan_id: str | None, task_id: str, mutate):
+    """RMW unter dem Task-Lock: load -> mutate(state) -> validate -> atomar schreiben.
+
+    `mutate(state)` darf den State veraendern und einen Rueckgabewert liefern.
+    """
+    validate_ids(plan_id, task_id)
+    path = state_path(plan_id, task_id)
+    with _locked(path):
+        state = load_state(plan_id, task_id)
+        result = mutate(state)
+        validate_state(state)
+        _write_unlocked(state)
+    _sync_active(state)
+    return result
 
 
 def load_state(plan_id: str | None, task_id: str) -> dict:

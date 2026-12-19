@@ -21,6 +21,7 @@ from .state import (
     load_state,
     now_iso,
     save_state,
+    update_state,
     validate_ids,
 )
 from .state import (
@@ -58,6 +59,7 @@ STAGE_SCHEMA = {
             "target": {"type": "string"},
             "worktree": {"type": "boolean"},
             "force_reason": {"type": "string"},
+            "status": {"type": "string", "enum": ["active", "done", "aborted"]},
         },
         "required": ["op"],
     },
@@ -210,42 +212,46 @@ def _op_brief(args: dict) -> dict:
 
 
 def _op_gate(args: dict) -> dict:
-    state = load_state(*_resolve_task(args))
-    if state["status"] != "active":
-        raise StageError(f"Task ist {state['status']} — kein Gate mehr")
-    refresh_stale(state)
-    entry = run_gate(state)
-    save_state(state)
+    def mutate(state: dict) -> dict:
+        if state["status"] != "active":
+            raise StageError(f"Task ist {state['status']} — kein Gate mehr")
+        refresh_stale(state)
+        entry = run_gate(state)
+        return {"entry": entry, "task_id": state["task_id"], "stage": state["stage"]}
+
+    result = update_state(*_resolve_task(args), mutate=mutate)
+    entry = result["entry"]
     return {
-        "ok": True, "op": "gate", "task_id": state["task_id"], "stage": state["stage"],
+        "ok": True, "op": "gate", "task_id": result["task_id"], "stage": result["stage"],
         "status": entry["status"], "reason": entry["reason"], "evidence": entry["evidence"],
         "next": "stage op=advance" if entry["status"] == "pass" else "Ursache fixen, Gate erneut",
     }
 
 
 def _op_advance(args: dict) -> dict:
-    state = load_state(*_resolve_task(args))
-    refresh_stale(state)
     force = str(args.get("force_reason") or "").strip()
-    forced = False
-    if force:
-        gate = (state.get("gates") or {}).get(state["stage"]) or {}
-        if gate.get("status") != "pass" or state.get("stale"):
-            state.setdefault("gates", {})[state["stage"]] = {
-                "status": "pass", "reason": f"forced: {force}",
-                "evidence": {"forced": True, "at": now_iso()},
-            }
-            state["stale"] = False
-            state["stale_reason"] = None
-            state["gate_fingerprint"] = None
-            state["history"].append(
-                {"at": now_iso(), "by": "force", "stage": state["stage"], "reason": force}
-            )
-            forced = True
-    elif state.get("stale"):
-        save_state(state)
-    advance_state(state)
-    save_state(state)
+
+    def mutate(state: dict) -> tuple[dict, bool]:
+        refresh_stale(state)
+        forced = False
+        if force:
+            gate = (state.get("gates") or {}).get(state["stage"]) or {}
+            if gate.get("status") != "pass" or state.get("stale"):
+                state.setdefault("gates", {})[state["stage"]] = {
+                    "status": "pass", "reason": f"forced: {force}",
+                    "evidence": {"forced": True, "at": now_iso()},
+                }
+                state["stale"] = False
+                state["stale_reason"] = None
+                state["gate_fingerprint"] = None
+                state["history"].append(
+                    {"at": now_iso(), "by": "force", "stage": state["stage"], "reason": force}
+                )
+                forced = True
+        advance_state(state)
+        return state, forced
+
+    state, forced = update_state(*_resolve_task(args), mutate=mutate)
     if state["status"] == "active":
         _write_brief(state)
     return {
@@ -257,48 +263,53 @@ def _op_advance(args: dict) -> dict:
 
 def _op_back(args: dict) -> dict:
     """Stufe um eins zurueck (Review-Finding, rotes Gate) — max 2x pro Task."""
-    state = load_state(*_resolve_task(args))
     reason = str(args.get("reason") or "").strip()
     if not reason:
         raise StageError("reason fehlt fuer back")
-    if state["status"] != "active":
-        raise StageError(f"Task ist {state['status']}, kein back moeglich")
-    stages = state["stages"]
-    current = state["stage"]
-    idx = stages.index(current)
-    if idx == 0:
-        raise StageError(f"Stufe {current!r} ist die erste — kein back")
-    target = str(args.get("target") or "").strip()
-    if target:
-        if target not in stages:
-            raise StageError(f"target {target!r} ist keine Stufe dieses Tasks ({', '.join(stages)})")
-        target_idx = stages.index(target)
-        if target_idx >= idx:
-            raise StageError(f"target {target!r} liegt nicht vor der aktuellen Stufe {current!r}")
-    else:
-        # Default: Review-Findings fuehren zurueck in die Implementierung (verify wird neu durchlaufen)
-        target_idx = stages.index("implement") if current == "review" and "implement" in stages else idx - 1
-    backs = int(state.get("backs") or 0)
-    if backs >= 2:
-        raise StageError("back-Limit erreicht (max 2 pro Task) — Lead entscheidet")
-    prev = stages[target_idx]
-    state["stage"] = prev
-    state["backs"] = backs + 1
-    state["gate_fingerprint"] = None
-    # Gates ab der Zielstufe sind durch die Ruecknahme verbraucht: implement/verify/review muessen neu laufen.
-    gates_state = state.setdefault("gates", {})
-    for later in stages[target_idx:]:
-        gates_state.pop(later, None)
-    state["stale"] = False
-    state["stale_reason"] = None
-    state["history"].append(
-        {"from": current, "to": prev, "by": "back", "at": now_iso(), "reason": reason}
-    )
-    save_state(state)
+    target_arg = str(args.get("target") or "").strip()
+
+    def mutate(state: dict) -> dict:
+        if state["status"] != "active":
+            raise StageError(f"Task ist {state['status']}, kein back moeglich")
+        stages = state["stages"]
+        current = state["stage"]
+        idx = stages.index(current)
+        if idx == 0:
+            raise StageError(f"Stufe {current!r} ist die erste — kein back")
+        target = target_arg
+        if target:
+            if target not in stages:
+                raise StageError(f"target {target!r} ist keine Stufe dieses Tasks ({', '.join(stages)})")
+            target_idx = stages.index(target)
+            if target_idx >= idx:
+                raise StageError(f"target {target!r} liegt nicht vor der aktuellen Stufe {current!r}")
+        else:
+            # Default: Review-Findings fuehren zurueck in die Implementierung (verify wird neu durchlaufen)
+            target_idx = stages.index("implement") if current == "review" and "implement" in stages else idx - 1
+        backs = int(state.get("backs") or 0)
+        if backs >= 2:
+            raise StageError("back-Limit erreicht (max 2 pro Task) — Lead entscheidet")
+        prev = stages[target_idx]
+        state["stage"] = prev
+        state["backs"] = backs + 1
+        state["gate_fingerprint"] = None
+        # Gates ab der Zielstufe sind durch die Ruecknahme verbraucht: implement/verify/review muessen neu laufen.
+        gates_state = state.setdefault("gates", {})
+        for later in stages[target_idx:]:
+            gates_state.pop(later, None)
+        state["stale"] = False
+        state["stale_reason"] = None
+        state["history"].append(
+            {"from": current, "to": prev, "by": "back", "at": now_iso(), "reason": reason}
+        )
+        return {"task_id": state["task_id"], "stage": prev, "backs": backs + 1}
+
+    result = update_state(*_resolve_task(args), mutate=mutate)
+    state = load_state(*_resolve_task(args))
     _write_brief(state)
     return {
-        "ok": True, "op": "back", "task_id": state["task_id"],
-        "stage": prev, "backs": backs + 1, "reason": reason,
+        "ok": True, "op": "back", "task_id": result["task_id"],
+        "stage": result["stage"], "backs": result["backs"], "reason": reason,
     }
 
 
@@ -397,8 +408,14 @@ def _op_lesson(args: dict) -> dict:
 
 
 def _op_status(args: dict) -> dict:
+    wanted = str(args.get("status") or "").strip()
+    plan_filter = str(args.get("plan_id") or "").strip() or None
     tasks = []
     for state in list_states():
+        if wanted and state.get("status") != wanted:
+            continue
+        if plan_filter and (state.get("plan_id") or "") != plan_filter:
+            continue
         gate = (state.get("gates") or {}).get(state["stage"]) or {}
         tasks.append({
             "task_id": state["task_id"], "plan_id": state.get("plan_id"),
@@ -406,14 +423,19 @@ def _op_status(args: dict) -> dict:
             "status": state["status"], "stale": bool(state.get("stale")),
             "gate": gate.get("status", "offen"), "updated_at": state.get("updated_at"),
         })
-    return {"ok": True, "op": "status", "count": len(tasks), "tasks": tasks}
+    return {
+        "ok": True, "op": "status", "count": len(tasks),
+        "filter": wanted or None, "plan_id": plan_filter, "tasks": tasks,
+    }
 
 
 def _op_abort(args: dict) -> dict:
-    state = load_state(*_resolve_task(args))
-    abort_state(state, str(args.get("reason") or ""))
-    save_state(state)
-    return {"ok": True, "op": "abort", "task_id": state["task_id"], "status": state["status"]}
+    def mutate(state: dict) -> dict:
+        abort_state(state, str(args.get("reason") or ""))
+        return {"task_id": state["task_id"], "status": state["status"]}
+
+    result = update_state(*_resolve_task(args), mutate=mutate)
+    return {"ok": True, "op": "abort", "task_id": result["task_id"], "status": result["status"]}
 
 
 def _op_handoff(args: dict) -> dict:
