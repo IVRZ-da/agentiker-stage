@@ -1,0 +1,51 @@
+# agentiker-stage — Stage-Gate Single-Agent fuer Hermes
+
+Ein Agent arbeitet eine feste Stufenfolge ab. Der Zwang kommt vom System (Stufe + Pflicht-Deliverable +
+ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausnahme (Clean-Context-Review).
+
+## Tool `stage` (ein Dispatcher, deferred)
+
+| op | Wirkung |
+|---|---|
+| `start` | Task-Stae gegen Grade anlegen: `task_id`, optional `plan_id` (liest Repo/Pfade/verify aus der Plan-JSON), `grade` S/M/L, `files`, `globs`, `verify`, `goal`, `repo` |
+| `current` | kompakter Stand: Stufe, Gate, stale, Deliverable, naechster Schritt |
+| `brief` | schreibt `BRIEFING.md` der aktuellen Stufe und gibt den Text zurueck |
+| `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
+| `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done` |
+| `status` | alle States (Stufe, Gate, stale) |
+| `abort` | `reason` noetig; Status `aborted` |
+| `handoff` | schreibt `HANDOFF.md` (Stand, letztes Gate, naechster Schritt) |
+
+## Stufen und Gates
+
+| Grade | Stufen |
+|---|---|
+| S | implement -> verify |
+| M | understand -> implement -> verify -> review |
+| L | understand -> design -> implement -> verify -> review -> release |
+
+| Stufe | Gate |
+|---|---|
+| understand | `NOTES.md` vorhanden, nicht leer |
+| design | `DESIGN.md` vorhanden, nicht leer |
+| implement | nur deklarierte `files`/`globs` geaendert, mindestens eine Aenderung |
+| verify | `verify`-Command Exit 0; Evidence (cmd, exit, stdout_tail) im State; Datei-Fingerprint |
+| review | `REVIEW.md` mit Verdict `pass` |
+| release | verify-Gate gruen + `CHANGELOG.md` geaendert |
+
+Nach einem Gate bricht jede Dateiaenderung den Fingerprint: der State wird `stale`, `advance` ist bis
+zum naechsten gruenen Gate blockiert. Hooks (warn-Modus): `pre_llm_call` Banner, `pre_verify` Nudge,
+`post_tool_call` setzt `stale` nach Edits.
+
+## Daten
+
+- State + Deliverables: `~/.hermes/plugin-data/agentiker-stage/<plan_id|manual>/<task_id>/`
+  (`state.json`, `BRIEFING.md`, `NOTES.md`, `DESIGN.md`, `REVIEW.md`, `HANDOFF.md`)
+- Env-Overrides fuer Tests: `STAGE_GATE_DATA_DIR`, `STAGE_GATE_PLANS_DIR`, `STAGE_GATE_VERIFY_TIMEOUT`
+- `plan_id`: liest `~/.hermes/plans/<plan_id>.json` nur lesend (Repo, Task-Pfade, verify)
+
+## Install / Tests
+
+```
+env -u PYTHONPATH ~/.hermes/hermes-agent/venv/bin/python3 -m pytest tests -q --no-cov
+```

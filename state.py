@@ -1,0 +1,245 @@
+"""State-Layer: Stufen-State-Machine, atomares Schreiben, Lock, Validierung."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .paths import active_pointer, data_dir, state_path
+
+STATE_VERSION = 1
+
+GRADE_STAGES: dict[str, tuple[str, ...]] = {
+    "S": ("implement", "verify"),
+    "M": ("understand", "implement", "verify", "review"),
+    "L": ("understand", "design", "implement", "verify", "review", "release"),
+}
+GRADES = tuple(GRADE_STAGES)
+STATUSES = ("active", "done", "aborted")
+
+
+class StageError(Exception):
+    """Fachlicher Fehler (ungueltiger Zustand, fehlende Datei, rotes Gate ...)."""
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def stages_for(grade: str) -> list[str]:
+    try:
+        return list(GRADE_STAGES[grade])
+    except KeyError as exc:
+        raise StageError(
+            f"Unbekannte Grade {grade!r} (erlaubt: {', '.join(GRADES)})"
+        ) from exc
+
+
+def create_state(
+    task_id: str,
+    *,
+    plan_id: str | None = None,
+    grade: str = "M",
+    goal: str = "",
+    files: list[str] | None = None,
+    globs: list[str] | None = None,
+    verify: str = "",
+    repo: str = "",
+) -> dict:
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise StageError("task_id fehlt")
+    stages = stages_for(grade)
+    ts = now_iso()
+    state: dict[str, Any] = {
+        "version": STATE_VERSION,
+        "task_id": task_id.strip(),
+        "plan_id": plan_id or None,
+        "grade": grade,
+        "stages": stages,
+        "stage": stages[0],
+        "status": "active",
+        "goal": goal or "",
+        "files": list(files or []),
+        "globs": list(globs or []),
+        "verify": verify or "",
+        "repo": repo or "",
+        "gates": {},
+        "gate_fingerprint": None,
+        "stale": False,
+        "stale_reason": None,
+        "reviews": [],
+        "history": [{"to": stages[0], "by": "start", "at": ts}],
+        "created_at": ts,
+        "updated_at": ts,
+    }
+    validate_state(state)
+    return state
+
+
+def validate_state(state: Any) -> None:
+    """Wirft StageError mit klarer Meldung — nie eine rohe KeyError/TypeError."""
+    if not isinstance(state, dict):
+        raise StageError("State ist kein JSON-Objekt")
+    required = (
+        "task_id", "grade", "stages", "stage", "status", "files", "globs",
+        "gates", "history",
+    )
+    missing = [key for key in required if key not in state]
+    if missing:
+        raise StageError(f"State ungueltig: Feld(er) fehlen: {', '.join(missing)}")
+    if state["grade"] not in GRADE_STAGES:
+        raise StageError(f"State ungueltig: grade {state['grade']!r}")
+    if state["status"] not in STATUSES:
+        raise StageError(f"State ungueltig: status {state['status']!r}")
+    if not isinstance(state["stages"], list):
+        raise StageError("State ungueltig: stages ist keine Liste")
+    if list(state["stages"]) != stages_for(state["grade"]):
+        raise StageError("State ungueltig: stages passt nicht zur grade")
+    if state["stage"] not in state["stages"] and state["status"] == "active":
+        raise StageError(f"State ungueltig: stage {state['stage']!r} nicht in stages")
+    if not isinstance(state["files"], list) or not isinstance(state["globs"], list):
+        raise StageError("State ungueltig: files/globs muessen Listen sein")
+    if not isinstance(state["gates"], dict):
+        raise StageError("State ungueltig: gates ist kein Objekt")
+    if not isinstance(state["history"], list):
+        raise StageError("State ungueltig: history ist keine Liste")
+
+
+@contextmanager
+def _locked(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with (path.parent / ".lock").open("w", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def save_state(state: dict) -> Path:
+    validate_state(state)
+    state["updated_at"] = now_iso()
+    path = state_path(state.get("plan_id"), state["task_id"])
+    with _locked(path):
+        tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+        tmp.write_text(
+            json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+    _sync_active(state)
+    return path
+
+
+def load_state(plan_id: str | None, task_id: str) -> dict:
+    path = state_path(plan_id, task_id)
+    if not path.exists():
+        scope = f" (plan {plan_id})" if plan_id else ""
+        raise StageError(f"Kein Stage-State fuer {task_id!r}{scope} — erst stage(op=start)")
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise StageError(f"State nicht lesbar ({path}): {exc}") from exc
+    validate_state(state)
+    return state
+
+
+def list_states(limit: int = 50) -> list[dict]:
+    base = data_dir()
+    if not base.exists():
+        return []
+    paths = sorted(
+        base.glob("*/*/state.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )[:limit]
+    out: list[dict] = []
+    for path in paths:
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            validate_state(state)
+        except (OSError, json.JSONDecodeError, StageError):
+            continue  # kaputter State darf status nicht kippen
+        out.append(state)
+    return out
+
+
+def _sync_active(state: dict) -> None:
+    """active.json zeigt auf den zuletzt gespeicherten aktiven Task (fuer den Banner)."""
+    ptr = active_pointer()
+    try:
+        if state["status"] == "active":
+            ptr.parent.mkdir(parents=True, exist_ok=True)
+            tmp = ptr.with_name(f"{ptr.name}.tmp.{os.getpid()}")
+            tmp.write_text(
+                json.dumps(
+                    {"plan_id": state.get("plan_id"), "task_id": state["task_id"]},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            tmp.replace(ptr)
+        elif ptr.exists():
+            cur = json.loads(ptr.read_text(encoding="utf-8"))
+            if cur.get("task_id") == state["task_id"] and cur.get("plan_id") == state.get("plan_id"):
+                ptr.unlink()
+    except (OSError, json.JSONDecodeError):
+        return
+
+
+def load_active() -> dict | None:
+    """Aktiver Task laut Pointer, sonst None. Nie werfen."""
+    ptr = active_pointer()
+    try:
+        info = json.loads(ptr.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(info, dict):
+        return None
+    try:
+        state = load_state(info.get("plan_id"), str(info.get("task_id") or ""))
+    except StageError:
+        return None
+    return state if state.get("status") == "active" else None
+
+
+def advance(state: dict) -> dict:
+    """Naechste Stufe — nur bei gruenem Gate und nicht stale."""
+    if state["status"] != "active":
+        raise StageError(f"Task ist {state['status']}, kein advance moeglich")
+    stage = state["stage"]
+    gate = (state.get("gates") or {}).get(stage) or {}
+    if gate.get("status") != "pass":
+        have = gate.get("status", "offen")
+        raise StageError(
+            f"Gate {stage!r} ist nicht gruen (status={have}) — erst stage(op=gate) laufen lassen"
+        )
+    if state.get("stale"):
+        raise StageError("Evidence ist stale (Dateien geaendert) — Gate neu laufen lassen")
+    stages = state["stages"]
+    idx = stages.index(stage)
+    if idx + 1 >= len(stages):
+        state["status"] = "done"
+        to = "done"
+    else:
+        to = stages[idx + 1]
+        state["stage"] = to
+    state["history"].append({"from": stage, "to": to, "by": "advance", "at": now_iso()})
+    state["stale"] = False
+    state["stale_reason"] = None
+    state["gate_fingerprint"] = None
+    return state
+
+
+def abort(state: dict, reason: str) -> dict:
+    if not (reason or "").strip():
+        raise StageError("reason fehlt fuer abort")
+    state["status"] = "aborted"
+    state["history"].append({"from": state["stage"], "to": "aborted", "by": "abort", "at": now_iso()})
+    state["abort_reason"] = reason
+    return state

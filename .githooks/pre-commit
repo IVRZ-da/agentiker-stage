@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Pre-commit fuer agentiker-stage: Whitespace, Secrets, Version, Ruff, Tests."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = "/home/jo/.hermes/hermes-agent/venv/bin/python3"
+
+SECRET_RE = re.compile(
+    r"(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+)
+
+
+def run(args: list[str], env_unset_pythonpath: bool = False) -> subprocess.CompletedProcess:
+    env = None
+    if env_unset_pythonpath:
+        import os
+
+        env = dict(os.environ)
+        env.pop("PYTHONPATH", None)
+    return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, env=env)
+
+
+def fail(msg: str) -> None:
+    print(f"❌ {msg}")
+    sys.exit(1)
+
+
+def main() -> None:
+    diff = run(["git", "diff", "--cached"])
+    staged = [l for l in run(["git", "diff", "--cached", "--name-only"]).stdout.splitlines() if l]
+    if not staged:
+        print("nichts gestaged")
+        return
+
+    chk = run(["git", "diff", "--cached", "--check"])
+    if chk.returncode != 0:
+        fail("Whitespace/Konfliktmarker:\n" + chk.stdout)
+    if SECRET_RE.search(diff.stdout):
+        fail("moeglicher Secret im Diff")
+
+    version = (ROOT / "VERSION").read_text().strip()
+    manifest = (ROOT / "plugin.yaml").read_text()
+    pyp = (ROOT / "pyproject.toml").read_text()
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    if f'version: "{version}"' not in manifest and f"version: {version}" not in manifest:
+        fail(f"plugin.yaml version != VERSION ({version})")
+    if f'version = "{version}"' not in pyp:
+        fail(f"pyproject.toml version != VERSION ({version})")
+    if f"## [{version}]" not in changelog:
+        fail(f"CHANGELOG.md hat keinen Abschnitt ## [{version}]")
+
+    ruff = run([PYTHON, "-m", "ruff", "check", "."])
+    if ruff.returncode != 0:
+        fail("ruff:\n" + (ruff.stdout or "")[-2000:])
+
+    tests = run([PYTHON, "-m", "pytest", "tests", "-q", "--no-cov"], env_unset_pythonpath=True)
+    if tests.returncode != 0:
+        fail("pytest:\n" + (tests.stdout or "")[-2000:])
+    print("✅ pre-commit: whitespace/secrets/version/ruff/tests OK —", tests.stdout.strip().splitlines()[-1])
+
+
+if __name__ == "__main__":
+    main()

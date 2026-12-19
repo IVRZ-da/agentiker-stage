@@ -1,0 +1,138 @@
+"""Dispatcher `stage`: Flow S, Plan-JSON, Fehler, brief/status/abort/handoff."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from stage.paths import plans_dir
+from stage.state import load_state
+from stage.tool import stage_tool
+
+
+def call(**args):
+    return json.loads(stage_tool(args))
+
+
+def test_unknown_op_returns_error():
+    result = call(op="nope")
+    assert result["ok"] is False
+    assert "Unbekannter op" in result["error"]
+
+
+def test_flow_s_start_current_gate_advance_done(repo):
+    started = call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    assert started["ok"] and started["stage"] == "implement"
+    (repo / "a.py").write_text("print('x')\n")
+
+    current = call(op="current", task_id="t1")
+    assert current["stage"] == "implement"
+    assert current["gate"] == "offen" and current["stale"] is False
+
+    gate = call(op="gate", task_id="t1")
+    assert gate["status"] == "pass"
+    assert gate["next"] == "stage op=advance"
+    advanced = call(op="advance", task_id="t1")
+    assert advanced["stage"] == "verify" and advanced["status"] == "active"
+
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    done = call(op="advance", task_id="t1")
+    assert done["status"] == "done"
+
+
+def test_gate_fail_blocks_advance(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="false")
+    (repo / "a.py").write_text("print('x')\n")
+    assert call(op="gate", task_id="t1")["status"] == "pass"       # implement ok
+    call(op="advance", task_id="t1")
+    gate = call(op="gate", task_id="t1")                          # verify rot
+    assert gate["status"] == "fail" and gate["evidence"]["exit"] != 0
+    result = call(op="advance", task_id="t1")
+    assert result["ok"] is False and "nicht gruen" in result["error"]
+
+
+def test_start_reads_plan_json(repo):
+    folder = plans_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "plan123.json").write_text(json.dumps({
+        "plan_id": "plan123",
+        "repo": str(repo),
+        "tasks": {"t7": {"id": "t7", "name": "Fix", "files": ["a.py"], "verify": "true"}},
+    }), encoding="utf-8")
+
+    started = call(op="start", task_id="t7", plan_id="plan123", grade="S")
+    assert started["ok"] and started["plan_id"] == "plan123"
+    state = load_state("plan123", "t7")
+    assert state["files"] == ["a.py"]
+    assert state["verify"] == "true"
+    assert state["repo"] == str(repo)
+    assert call(op="current", task_id="t7", plan_id="plan123")["stage"] == "implement"
+
+
+def test_start_unknown_plan_returns_error():
+    result = call(op="start", task_id="t1", plan_id="gibtesnicht", grade="S")
+    assert result["ok"] is False and "Plan nicht gefunden" in result["error"]
+
+
+def test_start_twice_errors():
+    call(op="start", task_id="t1", grade="S")
+    result = call(op="start", task_id="t1", grade="S")
+    assert result["ok"] is False and "existiert" in result["error"]
+
+
+def test_brief_writes_file_and_returns_text():
+    call(op="start", task_id="t1", grade="S", goal="Was fixen")
+    result = call(op="brief", task_id="t1")
+    assert result["ok"]
+    assert "STAGE 1/2" in result["brief"] and "implement" in result["brief"]
+    assert "Was fixen" in result["brief"]
+    assert Path(result["path"]).exists()
+
+
+def test_current_reports_stale_after_edit_with_verify_pass(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    call(op="gate", task_id="t1")
+    (repo / "a.py").write_text("print('y')\n")
+    current = call(op="current", task_id="t1")
+    assert current["stale"] is True
+
+
+def test_status_lists_tasks():
+    call(op="start", task_id="t1", grade="S")
+    result = call(op="status")
+    assert result["ok"] and result["count"] == 1
+    assert result["tasks"][0]["task_id"] == "t1"
+
+
+def test_abort_requires_reason_and_sets_status():
+    call(op="start", task_id="t1", grade="S")
+    failed = call(op="abort", task_id="t1")
+    assert failed["ok"] is False and "reason" in failed["error"]
+    result = call(op="abort", task_id="t1", reason="obsolet")
+    assert result["ok"] and result["status"] == "aborted"
+
+
+def test_handoff_writes_file():
+    call(op="start", task_id="t1", grade="S")
+    result = call(op="handoff", task_id="t1")
+    assert result["ok"]
+    assert "HANDOFF" in Path(result["path"]).read_text(encoding="utf-8")
+
+
+def test_missing_task_returns_error():
+    result = call(op="current", task_id="ghost")
+    assert result["ok"] is False and "Kein Stage-State" in result["error"]
+
+
+def test_gate_on_done_task_returns_error(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    result = call(op="gate", task_id="t1")
+    assert result["ok"] is False and "done" in result["error"]
