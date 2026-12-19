@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.15] — 2026-12-19
+
+### Messlauf Mehrschritt-Task
+`docs/MESSUNG.md`: reproduzierbarer Grade-M-Lauf (Seed-Bug, rotes Review mit Nonce, `back`, zweiter
+Durchlauf bis `done`) inklusive Messwerte und abgeleiteter Befunde.
+
 ## [0.4.14] — 2026-12-19
 
 ### plan_follow-Bruecke (Plan-Task -> Grade) + Metrics in `status`
