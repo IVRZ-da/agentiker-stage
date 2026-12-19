@@ -111,12 +111,26 @@ def test_review_gate_verdicts():
 
 
 def test_release_gate_requires_green_verify_and_changelog(repo):
-    state = _mk("release", repo=repo, verify="true")
+    state = _mk("release", repo=repo, verify="true", files=["CHANGELOG.md"])
     assert gates.check_gate(state, "release")[0] == "fail"         # verify nicht pass
-    state["gates"]["verify"] = {"status": "pass"}
-    assert gates.check_gate(state, "release")[0] == "fail"         # changelog fehlt
+    state["gates"]["verify"] = {"status": "pass"}                  # ohne Fingerprint
     (repo / "CHANGELOG.md").write_text("# Changelog\n")
+    assert gates.check_gate(state, "release")[0] == "fail"         # Freshness fehlt
+    fp = gates.tree_fingerprint(str(repo), ["CHANGELOG.md"], [], state.get("base_head"))
+    state["gates"]["verify"] = {"status": "pass", "fingerprint": fp}
     assert gates.check_gate(state, "release")[0] == "pass"
+
+
+def test_release_gate_rejects_stale_verify(repo):
+    state = _mk("release", repo=repo, verify="true", files=["CHANGELOG.md"])
+    (repo / "CHANGELOG.md").write_text("# Changelog\n")
+    fp = gates.tree_fingerprint(str(repo), ["CHANGELOG.md"], [], state.get("base_head"))
+    state["gates"]["verify"] = {"status": "pass", "fingerprint": fp}
+    assert gates.check_gate(state, "release")[0] == "pass"
+    (repo / "a.py").write_text("print('changed')\n")
+    status, reason, evidence = gates.check_gate(state, "release")
+    assert status == "fail" and "veraltet" in reason
+    assert evidence["verify_fingerprint"] == fp
 
 
 def test_verify_gate_then_edit_marks_stale_and_blocks_advance(repo):

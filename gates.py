@@ -299,13 +299,23 @@ def _review_gate(state: dict) -> tuple[str, str, dict]:
 
 def _release_gate(state: dict) -> tuple[str, str, dict]:
     repo = state.get("repo") or ""
-    verify = ((state.get("gates") or {}).get("verify") or {}).get("status")
-    if verify != "pass":
+    entry = (state.get("gates") or {}).get("verify") or {}
+    if entry.get("status") != "pass":
         return "fail", "verify-Gate nicht gruen", {}
+    expected = entry.get("fingerprint")
+    if not expected:
+        return "fail", "verify-Evidence ohne Fingerprint — verify-Gate neu laufen lassen", {}
+    current = tree_fingerprint(
+        repo, state.get("files") or [], state.get("globs") or [], state.get("base_head")
+    )
+    if current != expected:
+        return "fail", "verify-Evidence veraltet (Dateien seit verify geaendert) — verify-Gate neu", {
+            "verify_fingerprint": expected, "current": current,
+        }
     changed = changed_paths(repo, state.get("base_head"))
     if not any(p.endswith("CHANGELOG.md") for p in changed):
         return "fail", "CHANGELOG.md nicht geaendert", {"changed": changed[:20]}
-    return "pass", "Release-Belege vorhanden (verify gruen, CHANGELOG geaendert)", {"changed": changed[:20]}
+    return "pass", "Release-Belege vorhanden (verify frisch, CHANGELOG geaendert)", {"changed": changed[:20]}
 
 
 def check_gate(state: dict, stage: str) -> tuple[str, str, dict]:
@@ -331,12 +341,14 @@ def run_gate(state: dict) -> dict:
     entry = {"status": status, "reason": reason, "evidence": evidence, "at": now_iso()}
     state.setdefault("gates", {})[stage] = entry
     if status == "pass":
-        state["gate_fingerprint"] = tree_fingerprint(
+        fingerprint = tree_fingerprint(
             state.get("repo") or "",
             state.get("files") or [],
             state.get("globs") or [],
             state.get("base_head"),
         )
+        state["gate_fingerprint"] = fingerprint
+        entry["fingerprint"] = fingerprint
         state["stale"] = False
         state["stale_reason"] = None
     return entry

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.6] — 2026-12-19
+
+### Release-Gate prueft verify-Freshness
+`run_gate` haengt bei gruenem Gate den Datei-Fingerprint an den Gate-Eintrag. Das Release-Gate vergleicht
+diesen mit dem aktuellen `tree_fingerprint`: weicht er ab (Datei nach verify geaendert) oder fehlt er, ist
+das Gate rot ("verify-Evidence veraltet"). Regressionstest: `test_release_gate_rejects_stale_verify`.
+
 ## [0.4.5] — 2026-12-19
 
 ### subagent_stop: Nonce-Korrelation, robustes JSON, Review-Gate im Hook

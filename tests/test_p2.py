@@ -69,12 +69,15 @@ def test_commit_of_undeclared_path_still_offender(repo):
 
 def test_commit_before_release_gate_passes(repo):
     state = _mk("release", repo=repo, files=["CHANGELOG.md"], verify="true")
-    state["gates"]["verify"] = {"status": "pass"}
     state["base_head"] = gates.git_head(str(repo))
-    save_state(state)
     (repo / "CHANGELOG.md").write_text("# Changelog\n")
     git(repo, "add", "CHANGELOG.md")
     git(repo, "commit", "-q", "-m", "changelog")
+    state["gates"]["verify"] = {
+        "status": "pass",
+        "fingerprint": gates.tree_fingerprint(str(repo), ["CHANGELOG.md"], [], state["base_head"]),
+    }
+    save_state(state)
     status, _, evidence = gates.check_gate(state, "release")
     assert status == "pass"
     assert "CHANGELOG.md" in evidence["changed"]
