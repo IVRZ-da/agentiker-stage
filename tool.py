@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -299,6 +300,7 @@ REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
         "verdict": {"type": "string", "enum": ["pass", "changes"]},
+        "nonce": {"type": "string"},
         "findings": {
             "type": "array",
             "items": {
@@ -313,7 +315,7 @@ REVIEW_SCHEMA = {
             },
         },
     },
-    "required": ["verdict", "findings"],
+    "required": ["verdict", "findings", "nonce"],
 }
 
 
@@ -325,6 +327,7 @@ def _op_review(args: dict) -> dict:
     verify = (state.get("gates") or {}).get("verify") or {}
     evidence = verify.get("evidence") or {}
     goal = state.get("goal") or "-"
+    nonce = secrets.token_hex(4)
     prompt = "\n".join([
         f"Unabhaengiges Review (frischer Kontext) fuer Task {state['task_id']} in {repo}.",
         f"Ziel: {goal}",
@@ -332,8 +335,10 @@ def _op_review(args: dict) -> dict:
         f"Geaenderte Pfade: {', '.join(digest['files']) or '-'}",
         f"verify-Evidence: status={verify.get('status', 'offen')} "
         f"exit={evidence.get('exit')} cmd={evidence.get('cmd', '-')}",
+        f"Review-Nonce: {nonce}",
         "Regeln: KEINE Dateien aendern, nichts committen, nur lesen/pruefen.",
-        "Antworte knapp: verdict pass|changes + findings[{file,line,severity,text}].",
+        "Antworte als JSON-Objekt: {\"verdict\": \"pass|changes\", "
+        "\"findings\": [{\"file\", \"line\", \"severity\", \"text\"}], \"nonce\": \"<nonce>\"}.",
     ])
     context = prompt + "\n\nDiff:\n```diff\n" + (digest["diff"] or "(kein Diff)") + "\n```"
     payload = {
@@ -349,10 +354,12 @@ def _op_review(args: dict) -> dict:
     path = task_dir(state) / "REVIEW_PROMPT.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(context + "\n", encoding="utf-8")
+    state["pending_review"] = {"nonce": nonce, "at": now_iso()}
+    save_state(state)
     return {
         "ok": True, "op": "review", "task_id": state["task_id"], "stage": state["stage"],
         "files": digest["files"], "diff_bytes": digest["bytes"], "truncated": digest["truncated"],
-        "prompt": str(path), "delegate_block": block,
+        "prompt": str(path), "nonce": nonce, "delegate_block": block,
     }
 
 

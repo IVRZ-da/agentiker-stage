@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .brief import banner_text
-from .gates import allowed, load_config
+from .gates import allowed, check_gate, load_config
 from .paths import task_dir
 from .state import active_states, load_active, now_iso, save_state
 
@@ -164,33 +164,59 @@ def on_post_tool_call(**kwargs: Any) -> None:
 
 
 def _extract_review(summary: str) -> dict | None:
-    """JSON-Review-Objekt aus der Subagent-Antwort ziehen (auch mit Text/Code-Fence drumherum)."""
-    start = summary.find("{")
-    end = summary.rfind("}")
-    if start == -1 or end <= start:
-        return None
-    try:
-        data = json.loads(summary[start:end + 1])
-    except ValueError:
-        return None
-    if not isinstance(data, dict) or "verdict" not in data:
-        return None
-    return data
+    """Letztes gueltiges JSON-Review-Objekt aus der Subagent-Antwort (Codefences/Text tolerant)."""
+    decoder = json.JSONDecoder()
+    found: dict | None = None
+    idx = 0
+    while True:
+        start = summary.find("{", idx)
+        if start == -1:
+            break
+        try:
+            data, end = decoder.raw_decode(summary, start)
+        except ValueError:
+            idx = start + 1
+            continue
+        if isinstance(data, dict) and "verdict" in data:
+            found = data
+            idx = end
+        else:
+            idx = start + 1
+    return found
 
 
 def on_subagent_stop(**kwargs: Any) -> None:
-    """Review-Antwort eines Subagenten (JSON in child_summary) -> REVIEW.md + state.review."""
+    """Review-Antwort eines Subagenten (JSON + Nonce) -> REVIEW.md, state.review, review-Gate."""
     try:
-        state = load_active(
-            str(kwargs.get("parent_session_id") or kwargs.get("session_id") or kwargs.get("conversation_id") or "")
-        )
-        if not state or state.get("status") != "active" or state.get("stage") != "review":
-            return None
         data = _extract_review(str(kwargs.get("child_summary") or ""))
         if not data:
             return None
         token = str(data.get("verdict") or "").strip().lower()
         if token not in ("pass", "changes"):
+            return None
+        nonce = str(data.get("nonce") or data.get("review_nonce") or "").strip()
+        if not nonce:
+            return None
+        key = str(
+            kwargs.get("parent_session_id") or kwargs.get("session_id") or kwargs.get("conversation_id") or ""
+        )
+        pool = [load_active(key), *active_states()]
+        state: dict | None = None
+        seen: set[tuple[str | None, str]] = set()
+        for cand in pool:
+            if not cand:
+                continue
+            ident = (cand.get("plan_id"), str(cand.get("task_id")))
+            if ident in seen:
+                continue
+            seen.add(ident)
+            if cand.get("status") != "active" or cand.get("stage") != "review":
+                continue
+            expected = str((cand.get("pending_review") or {}).get("nonce") or "").strip()
+            if expected and nonce == expected:
+                state = cand
+                break
+        if state is None:
             return None
         findings = data.get("findings") if isinstance(data.get("findings"), list) else []
         lines = [
@@ -209,9 +235,14 @@ def on_subagent_stop(**kwargs: Any) -> None:
         path = task_dir(state) / "REVIEW.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        status, reason, evidence = check_gate(state, "review")
+        state.setdefault("gates", {})["review"] = {
+            "status": status, "reason": reason, "evidence": evidence, "at": now_iso(),
+        }
         state["review"] = {
             "verdict": token, "findings": len(findings), "source": "subagent_stop", "at": now_iso(),
         }
+        state["pending_review"] = None
         save_state(state)
     except Exception:
         return None

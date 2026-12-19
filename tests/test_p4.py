@@ -65,30 +65,60 @@ def test_force_reason_advances_and_logs(repo):
 # --- t2: subagent_stop hook --------------------------------------------------
 
 
-def _review_ready():
+def _review_ready(nonce: str | None = "n1"):
     state = create_state("t1", grade="M")
     state["stage"] = "review"
+    if nonce:
+        state["pending_review"] = {"nonce": nonce}
     save_state(state)
     return state
 
 
 def test_subagent_stop_writes_review_changes_and_gate_fails():
     state = _review_ready()
-    summary = json.dumps({"verdict": "changes", "findings": [
+    summary = json.dumps({"verdict": "changes", "nonce": "n1", "findings": [
         {"file": "a.py", "line": 3, "severity": "high", "text": "Guard fehlt"}]})
     hooks.on_subagent_stop(child_summary=summary)
     text = (task_dir(state) / "REVIEW.md").read_text(encoding="utf-8")
     assert "## Verdict: changes" in text and "Guard fehlt" in text
     assert gates.check_gate(state, "review")[0] == "fail"
-    assert load_state(None, "t1")["review"]["findings"] == 1
+    loaded = load_state(None, "t1")
+    assert loaded["review"]["findings"] == 1
+    assert loaded["gates"]["review"]["status"] == "fail"
 
 
 def test_subagent_stop_pass_and_ignores_non_json():
     state = _review_ready()
     hooks.on_subagent_stop(child_summary="Fertig, alles gut.")
     assert not (task_dir(state) / "REVIEW.md").exists()
-    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "findings": []}))
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "nonce": "n1", "findings": []}))
     assert gates.check_gate(state, "review")[0] == "pass"
+
+
+def test_subagent_stop_requires_nonce():
+    state = _review_ready("n1")
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "findings": []}))
+    assert not (task_dir(state) / "REVIEW.md").exists()
+    hooks.on_subagent_stop(child_summary=json.dumps(
+        {"verdict": "pass", "findings": [], "nonce": "falsch"}))
+    assert not (task_dir(state) / "REVIEW.md").exists()
+    hooks.on_subagent_stop(child_summary=json.dumps(
+        {"verdict": "pass", "findings": [], "nonce": "n1"}))
+    assert (task_dir(state) / "REVIEW.md").exists()
+
+
+def test_subagent_stop_runs_review_gate():
+    _review_ready("n1")
+    hooks.on_subagent_stop(child_summary=json.dumps(
+        {"verdict": "pass", "findings": [], "nonce": "n1"}))
+    loaded = load_state(None, "t1")
+    assert loaded["gates"]["review"]["status"] == "pass"
+    assert loaded.get("pending_review") is None
+    loaded["pending_review"] = {"nonce": "n2"}
+    save_state(loaded)
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "changes", "nonce": "n2", "findings": [
+        {"file": "a.py", "line": 1, "severity": "high", "text": "Bug"}]}))
+    assert load_state(None, "t1")["gates"]["review"]["status"] == "fail"
 
 
 def test_subagent_stop_ignores_other_stages():

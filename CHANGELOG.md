@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.5] — 2026-12-19
+
+### subagent_stop: Nonce-Korrelation, robustes JSON, Review-Gate im Hook
+`op=review` erzeugt eine Nonce (`pending_review.nonce`), gibt sie im Prompt und `REVIEW_SCHEMA` vor.
+`subagent_stop` akzeptiert nur eine Antwort mit passender Nonce (kein Treffer -> ignoriert) und waehlt den
+Task aus Session-Bindung + allen aktiven Tasks. `_extract_review` sucht per `raw_decode` das letzte gueltige
+JSON-Objekt (Codefences/Text tolerant). Nach dem Schreiben von `REVIEW.md` laeuft `check_gate("review")` und
+der Gate-Status steht sofort im State (`pending_review` wird geleert). Regressionstests:
+`test_subagent_stop_requires_nonce`, `test_extract_review_fenced`, `test_subagent_stop_runs_review_gate`.
+
 ## [0.4.4] — 2026-12-19
 
 ### Session-Scoping + mehrere aktive Tasks

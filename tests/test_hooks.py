@@ -32,6 +32,16 @@ def test_pre_verify_none_without_task():
     assert hooks.on_pre_verify(changed_paths=["a.py"]) is None
 
 
+def test_extract_review_fenced():
+    summary = (
+        "Bewertung:\n```json\n"
+        '{"verdict": "pass", "findings": [], "nonce": "abc"}\n'
+        "```\nRest {kein json}\n"
+    )
+    data = hooks._extract_review(summary)
+    assert data is not None and data["verdict"] == "pass" and data["nonce"] == "abc"
+
+
 def _start_bound(task_id: str, session: tuple[str, str], *, repo: str = "", files=None) -> dict:
     result = json.loads(stage_tool(
         {"op": "start", "task_id": task_id, "grade": "S", "repo": repo,
