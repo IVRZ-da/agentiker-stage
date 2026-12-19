@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.11] — 2026-12-19
+
+### start meldet unbekannten Plan-Task, Fingerprint skippt Build-Dirs, History normalisiert
+`op=start` mit `plan_id` bricht ab, wenn die `task_id` nicht im Plan steht (vorher still leere Defaults).
+`tree_fingerprint` ueberspringt `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `.pytest_cache`
+beim Glob-Scan. Alle History-Eintraege haben ein Schema (`at, by, from, to, reason`), Legacy-Eintraege
+werden beim Laden/Speichern normalisiert (`add_history`). Regressionstests:
+`test_start_unknown_plan_task_error`, `test_tree_fingerprint_skips_git`, `test_history_entries_normalized`.
+
 ## [0.4.10] — 2026-12-19
 
 ### RMW-Lock fuer State-Updates + status-Filter

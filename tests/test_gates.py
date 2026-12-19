@@ -218,3 +218,15 @@ def test_verify_kills_process_group(repo, monkeypatch, tmp_path):
             break
         time.sleep(0.1)
     assert not alive, f"Kindprozess {child_pid} lebt noch"
+
+
+def test_tree_fingerprint_skips_git(repo):
+    (repo / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+    (repo / "node_modules").mkdir()
+    (repo / ".git" / "fake.py").write_text("x=1\n", encoding="utf-8")
+    fp1 = gates.tree_fingerprint(str(repo), [], ["*.py"])
+    (repo / "node_modules" / "dep.py").write_text("x=1\n", encoding="utf-8")
+    (repo / ".git" / "other.py").write_text("y=1\n", encoding="utf-8")
+    assert gates.tree_fingerprint(str(repo), [], ["*.py"]) == fp1
+    (repo / "top.py").write_text("print('x')\n", encoding="utf-8")
+    assert gates.tree_fingerprint(str(repo), [], ["*.py"]) != fp1

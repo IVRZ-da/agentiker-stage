@@ -40,6 +40,40 @@ def stages_for(grade: str) -> list[str]:
         ) from exc
 
 
+_HISTORY_KEYS = ("at", "by", "from", "to", "reason")
+
+
+def _norm_history_entry(raw: Any) -> Any:
+    if not isinstance(raw, dict):
+        return raw
+    return {
+        "at": raw.get("at"),
+        "by": raw.get("by"),
+        "from": raw.get("from"),
+        "to": raw.get("to") if "to" in raw else raw.get("stage"),
+        "reason": raw.get("reason"),
+    }
+
+
+def normalize_history(state: dict) -> None:
+    """Bringt History-Eintraege auf ein Schema: at, by, from, to, reason."""
+    history = state.get("history")
+    if isinstance(history, list):
+        state["history"] = [_norm_history_entry(item) for item in history]
+
+
+def add_history(
+    state: dict,
+    by: str,
+    from_stage: str | None = None,
+    to_stage: str | None = None,
+    reason: str | None = None,
+) -> None:
+    state.setdefault("history", []).append({
+        "at": now_iso(), "by": by, "from": from_stage, "to": to_stage, "reason": reason,
+    })
+
+
 def validate_ids(plan_id: str | None = None, task_id: str | None = None) -> None:
     """Verhindert Pfad-Ausbruch ueber task_id/plan_id (nur einfache Pfad-Komponenten)."""
     for label, value in (("task_id", task_id), ("plan_id", plan_id)):
@@ -85,7 +119,7 @@ def create_state(
         "stale": False,
         "stale_reason": None,
         "reviews": [],
-        "history": [{"to": stages[0], "by": "start", "at": ts}],
+        "history": [{"at": ts, "by": "start", "from": None, "to": stages[0], "reason": None}],
         "created_at": ts,
         "updated_at": ts,
     }
@@ -138,6 +172,7 @@ def _locked(path: Path):
 
 def _write_unlocked(state: dict) -> Path:
     """Atomarer Write im bereits gehaltenen Task-Lock."""
+    normalize_history(state)
     state["updated_at"] = now_iso()
     path = state_path(state.get("plan_id"), state["task_id"])
     tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
@@ -184,6 +219,7 @@ def load_state(plan_id: str | None, task_id: str) -> dict:
     except (OSError, json.JSONDecodeError) as exc:
         raise StageError(f"State nicht lesbar ({path}): {exc}") from exc
     validate_state(state)
+    normalize_history(state)
     return state
 
 
@@ -330,7 +366,9 @@ def advance(state: dict) -> dict:
     else:
         to = stages[idx + 1]
         state["stage"] = to
-    state["history"].append({"from": stage, "to": to, "by": "advance", "at": now_iso()})
+    state["history"].append({
+        "at": now_iso(), "by": "advance", "from": stage, "to": to, "reason": None,
+    })
     state["stale"] = False
     state["stale_reason"] = None
     state["gate_fingerprint"] = None
@@ -341,6 +379,6 @@ def abort(state: dict, reason: str) -> dict:
     if not (reason or "").strip():
         raise StageError("reason fehlt fuer abort")
     state["status"] = "aborted"
-    state["history"].append({"from": state["stage"], "to": "aborted", "by": "abort", "at": now_iso()})
+    add_history(state, "abort", state["stage"], "aborted", reason)
     state["abort_reason"] = reason
     return state

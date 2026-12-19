@@ -74,6 +74,17 @@ def test_start_unknown_plan_returns_error():
     assert result["ok"] is False and "Plan nicht gefunden" in result["error"]
 
 
+def test_start_unknown_plan_task_error(repo):
+    folder = plans_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "p1.json").write_text(json.dumps({
+        "plan_id": "p1", "repo": str(repo),
+        "tasks": {"t1": {"id": "t1", "name": "Fix", "files": ["a.py"], "verify": "true"}},
+    }), encoding="utf-8")
+    result = call(op="start", task_id="t9", plan_id="p1", grade="S")
+    assert result["ok"] is False and "nicht im Plan" in result["error"]
+
+
 def test_start_twice_errors():
     call(op="start", task_id="t1", grade="S")
     result = call(op="start", task_id="t1", grade="S")
@@ -116,6 +127,24 @@ def test_status_filter():
     aborted = call(op="status", status="aborted")
     assert aborted["count"] == 1 and aborted["tasks"][0]["task_id"] == "t2"
     assert call(op="status")["count"] == 2
+
+
+def test_history_entries_normalized(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n")
+    call(op="gate", task_id="t1")
+    call(op="advance", task_id="t1")
+    call(op="back", task_id="t1", reason="zurueck")
+    keys = {"at", "by", "from", "to", "reason"}
+    history = load_state(None, "t1")["history"]
+    assert len(history) >= 3
+    assert all(set(entry) == keys for entry in history)
+    call(op="start", task_id="t2", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    call(op="advance", task_id="t2", force_reason="hotfix")
+    forced = load_state(None, "t2")["history"]
+    assert all(set(entry) == keys for entry in forced)
+    forced_entries = [entry for entry in forced if entry["by"] == "force"]
+    assert forced_entries and forced_entries[-1]["reason"] == "hotfix"
 
 
 def test_abort_requires_reason_and_sets_status():

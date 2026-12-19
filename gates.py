@@ -171,14 +171,20 @@ def tree_fingerprint(
 
     Bewusst ohne HEAD-SHA: ein Commit darf die Evidence nicht stale machen.
     """
+    tree_skip = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
     repo_dir = Path(repo) if repo else None
     candidates: set[str] = set()
     if repo_dir is not None and repo_dir.is_dir():
         candidates.update(changed_paths(str(repo_dir), base_head))
         for glob in globs:
             for path in repo_dir.rglob("*"):
-                if path.is_file() and fnmatch.fnmatch(str(path.relative_to(repo_dir)), glob):
-                    candidates.add(str(path.relative_to(repo_dir)))
+                if not path.is_file():
+                    continue
+                rel = path.relative_to(repo_dir).as_posix()
+                if any(part in tree_skip for part in Path(rel).parts[:-1]):
+                    continue
+                if fnmatch.fnmatch(rel, glob):
+                    candidates.add(rel)
         for rel in files:
             if (repo_dir / rel).exists():
                 candidates.add(rel)

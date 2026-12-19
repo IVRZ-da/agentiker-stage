@@ -14,6 +14,7 @@ from .gates import collect_diff, git_head, load_config, refresh_stale, run_gate
 from .paths import data_dir, plans_dir, state_path, task_dir
 from .state import (
     StageError,
+    add_history,
     bind_session,
     create_state,
     list_states,
@@ -152,11 +153,12 @@ def _op_start(args: dict) -> dict:
         plan = _load_plan(str(plan_id))
         repo = repo or plan.get("repo") or ""
         task = _plan_task(plan, task_id)
-        if task:
-            if not files and not globs:
-                files = list(task.get("files") or [])
-            verify = verify or (task.get("verify") or "")
-            goal = goal or (task.get("name") or "")
+        if task is None:
+            raise StageError(f"Task {task_id!r} nicht im Plan {plan_id!r} gefunden")
+        if not files and not globs:
+            files = list(task.get("files") or [])
+        verify = verify or (task.get("verify") or "")
+        goal = goal or (task.get("name") or "")
     cfg = load_config(repo)
     grade = str(grade or cfg.get("grade") or "M").upper()
     verify = verify or str(cfg.get("verify") or "")
@@ -244,9 +246,7 @@ def _op_advance(args: dict) -> dict:
                 state["stale"] = False
                 state["stale_reason"] = None
                 state["gate_fingerprint"] = None
-                state["history"].append(
-                    {"at": now_iso(), "by": "force", "stage": state["stage"], "reason": force}
-                )
+                add_history(state, "force", state["stage"], state["stage"], force)
                 forced = True
         advance_state(state)
         return state, forced
@@ -299,9 +299,7 @@ def _op_back(args: dict) -> dict:
             gates_state.pop(later, None)
         state["stale"] = False
         state["stale_reason"] = None
-        state["history"].append(
-            {"from": current, "to": prev, "by": "back", "at": now_iso(), "reason": reason}
-        )
+        add_history(state, "back", current, prev, reason)
         return {"task_id": state["task_id"], "stage": prev, "backs": backs + 1}
 
     result = update_state(*_resolve_task(args), mutate=mutate)
@@ -455,7 +453,7 @@ def _op_handoff(args: dict) -> dict:
     ]
     if history:
         last = history[-1]
-        lines.append(f"Letzter Schritt: {last.get('from', '-')} -> {last.get('to', '-')} ({last.get('by')})")
+        lines.append(f"Letzter Schritt: {last.get('from') or '-'} -> {last.get('to') or '-'} ({last.get('by')})")
     lines += ["", "Naechster Schritt: stage op=current, dann Gate/Advance wie angezeigt.", ""]
     path = task_dir(state) / "HANDOFF.md"
     path.parent.mkdir(parents=True, exist_ok=True)
