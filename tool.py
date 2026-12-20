@@ -336,13 +336,6 @@ def _op_gate(args: dict) -> dict:
                 fresh["gate_fingerprint"] = entry.get("fingerprint")
                 fresh["stale"] = False
                 fresh["stale_reason"] = None
-        previous = (fresh.get("gates") or {}).get(stage)
-        duplicate = (
-            stage == "review"
-            and isinstance(previous, dict)
-            and previous.get("by") == "subagent_stop"
-            and previous.get("status") == final_entry["status"]
-        )
         review_kind: str | None = None
         review_digest = ""
         review_idempotent = False
@@ -359,7 +352,7 @@ def _op_gate(args: dict) -> dict:
                 and counted.get("digest") == review_digest
                 and counted.get("verdict") == (review_kind or "unknown")
             )
-        if not duplicate and not review_idempotent:
+        if not review_idempotent:
             bump_counter(fresh, "gates_pass" if final_entry["status"] == "pass" else "gates_fail")
             if stage == "review":
                 fresh["review"] = {

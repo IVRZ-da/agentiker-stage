@@ -245,6 +245,23 @@ def test_review_hook_and_gate_not_double_counted():
     assert loaded["review"]["findings"] == 1
 
 
+def test_review_hook_changed_content_counts_once():
+    state = _review_ready("n1")
+    hooks.on_subagent_stop(child_summary=json.dumps({
+        "verdict": "changes", "nonce": "n1",
+        "findings": [{"file": "a.py", "line": 1, "severity": "high", "text": "Bug"}],
+    }))
+    assert call(op="status")["metrics"]["review_changes"] == 1
+    (task_dir(state) / "REVIEW.md").write_text(
+        "## Verdict: changes\n- a.py:1 [high] Neuer Befund\n", encoding="utf-8")
+    assert call(op="gate", task_id="t1")["status"] == "fail"
+    metrics = call(op="status")["metrics"]
+    assert metrics["review_changes"] == 2 and metrics["gates_fail"] == 2
+    assert call(op="gate", task_id="t1")["status"] == "fail"
+    metrics = call(op="status")["metrics"]
+    assert metrics["review_changes"] == 2 and metrics["gates_fail"] == 2
+
+
 def test_status_metrics_tolerates_unknown_counter():
     state = create_state("unknown", grade="S")
     state["counters"] = {"gates_pass": 2, "future_counter": 7}

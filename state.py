@@ -111,9 +111,11 @@ def bump_counter(state: dict, key: str, amount: int = 1) -> None:
     """Kumulativer Zaehler fuer Ereignisse, die spaetere Gates ueberschreiben wuerden."""
     if key not in COUNTER_KEYS:
         raise StageError(f"unbekannter Counter {key!r}")
-    data = state.get("counters")
+    raw_counters = state.get("counters")
+    data = raw_counters
     if not isinstance(data, dict) or not any(k in data for k in COUNTER_KEYS):
-        data = _seed_counters(state)
+        seeded = _seed_counters(state)
+        data = {**raw_counters, **seeded} if isinstance(raw_counters, dict) else seeded
         state["counters"] = data
     data[key] = _safe_counter(data.get(key)) + int(amount)
 
