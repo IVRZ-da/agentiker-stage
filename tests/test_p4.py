@@ -211,6 +211,31 @@ def test_status_metrics_counts_history_migration():
     assert metrics["review_changes"] == 1
 
 
+def test_op_gate_review_changes_counts():
+    state = _review_ready("n1")
+    (task_dir(state) / "REVIEW.md").write_text(
+        "## Verdict: changes\n- a.py:1 [high] Bug\n", encoding="utf-8")
+    gate = call(op="gate", task_id="t1")
+    assert gate["status"] == "fail"
+    loaded = load_state(None, "t1")
+    assert loaded["review"]["verdict"] == "changes"
+    metrics = call(op="status")["metrics"]
+    assert metrics["review_changes"] == 1 and metrics["gates_fail"] == 1
+
+
+def test_review_hook_and_gate_not_double_counted():
+    _review_ready("n1")
+    hooks.on_subagent_stop(child_summary=json.dumps({
+        "verdict": "changes", "nonce": "n1",
+        "findings": [{"file": "a.py", "line": 1, "severity": "high", "text": "Bug"}],
+    }))
+    assert call(op="gate", task_id="t1")["status"] == "fail"
+    metrics = call(op="status")["metrics"]
+    assert metrics["review_changes"] == 1 and metrics["gates_fail"] == 1
+    loaded = load_state(None, "t1")
+    assert loaded["review"]["findings"] == 1
+
+
 def test_status_metrics_rejects_bad_counters():
     from stage.state import StageError as StateError
 

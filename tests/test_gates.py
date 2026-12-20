@@ -93,6 +93,27 @@ def test_default_skips_ignore_pycache(repo):
     assert "**/__pycache__/**" in gates.load_config(str(repo))["skip_paths"]
 
 
+def test_default_skips_globs_and_ruff_cache_not_stale(repo):
+    pkg = repo / "pkg"
+    pkg.mkdir()
+    (pkg / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", "pkg/mod.py")
+    git(repo, "commit", "-q", "-m", "pkg")
+    cmd = "mkdir -p pkg/.ruff_cache && echo x > pkg/.ruff_cache/c"
+    state = _mk("verify", repo=repo, verify=cmd, globs=["**/*"])
+    (repo / "a.py").write_text("print('x')\n", encoding="utf-8")
+    status, _, _ = gates.check_gate(state, "verify")
+    assert status == "pass"
+    raw = gates.changed_paths(str(repo), None)
+    assert any(".ruff_cache" in item for item in raw)
+    assert not any(".ruff_cache" in item for item in gates.filter_skipped(raw, str(repo)))
+    fingerprint = gates.tree_fingerprint(
+        str(repo), state["files"], state["globs"], state["base_head"],
+    )
+    state["gate_fingerprint"] = fingerprint
+    assert gates.refresh_stale(state) is False
+
+
 def test_default_skips_verify_cache_not_stale(repo):
     pkg = repo / "pkg"
     pkg.mkdir()

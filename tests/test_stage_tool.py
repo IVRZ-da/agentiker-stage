@@ -197,6 +197,15 @@ def test_force_advance_not_counted_as_gate_pass(repo):
     assert metrics["forced"] == 1
 
 
+def test_metrics_count_repeated_implement_fail(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "b.py").write_text("print('offnder')\n", encoding="utf-8")
+    assert call(op="gate", task_id="t1")["status"] == "fail"
+    assert call(op="gate", task_id="t1")["status"] == "fail"
+    metrics = call(op="status")["metrics"]
+    assert metrics["gates_fail"] == 2
+
+
 def test_status_not_truncated_by_limit():
     from stage.state import create_state, save_state
 

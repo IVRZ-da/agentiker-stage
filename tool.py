@@ -11,7 +11,15 @@ from typing import Any
 
 from .brief import DELIVERABLES, render_brief
 from .gates import _git as git_cmd
-from .gates import collect_diff, git_head, load_config, refresh_stale, run_gate, tree_fingerprint
+from .gates import (
+    collect_diff,
+    git_head,
+    load_config,
+    parse_verdict,
+    refresh_stale,
+    run_gate,
+    tree_fingerprint,
+)
 from .paths import data_dir, plans_dir, state_path, task_dir
 from .state import (
     StageError,
@@ -329,12 +337,25 @@ def _op_gate(args: dict) -> dict:
                 fresh["stale_reason"] = None
         previous = (fresh.get("gates") or {}).get(stage)
         duplicate = (
-            isinstance(previous, dict)
+            stage == "review"
+            and isinstance(previous, dict)
+            and previous.get("by") == "subagent_stop"
             and previous.get("status") == final_entry["status"]
-            and previous.get("evidence") == (final_entry.get("evidence") or {})
         )
         if not duplicate:
             bump_counter(fresh, "gates_pass" if final_entry["status"] == "pass" else "gates_fail")
+            if stage == "review":
+                try:
+                    review_text = (task_dir(fresh) / "REVIEW.md").read_text(encoding="utf-8")
+                except OSError:
+                    review_text = ""
+                kind, token = parse_verdict(review_text)
+                fresh["review"] = {
+                    "verdict": kind or "unknown", "verdict_token": token,
+                    "source": "gate", "at": now_iso(),
+                }
+                if kind == "changes":
+                    bump_counter(fresh, "review_changes")
         fresh.setdefault("gates", {})[stage] = final_entry
         return {"entry": final_entry, "task_id": fresh["task_id"], "stage": fresh["stage"]}
 

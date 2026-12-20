@@ -166,7 +166,7 @@ def collect_diff(repo: str, base_head: str | None, max_chars: int = 4000) -> dic
     rc, out = _git(repo, ["diff", ref], timeout=30.0)
     if rc != 0:
         out = ""
-    untracked = untracked_paths(repo)
+    untracked = filter_skipped(untracked_paths(repo), repo)
     if untracked:
         parts = [out] if out else []
         for rel in untracked[:50]:
@@ -178,7 +178,8 @@ def collect_diff(repo: str, base_head: str | None, max_chars: int = 4000) -> dic
         out = "".join(parts)
     truncated = len(out) > max_chars
     diff = out[:max_chars] + ("\n... (gekuerzt)\n" if truncated else "")
-    return {"files": changed_paths(repo, base_head), "diff": diff, "truncated": truncated, "bytes": len(out)}
+    return {"files": filter_skipped(changed_paths(repo, base_head), repo), "diff": diff,
+            "truncated": truncated, "bytes": len(out)}
 
 
 def _file_digest(path: Path) -> str:
@@ -198,7 +199,10 @@ def tree_fingerprint(
 
     Bewusst ohne HEAD-SHA: ein Commit darf die Evidence nicht stale machen.
     """
-    tree_skip = {".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache"}
+    tree_skip = {
+        ".git", "node_modules", ".venv", "venv", "__pycache__",
+        ".pytest_cache", ".ruff_cache", ".mypy_cache",
+    }
     repo_dir = Path(repo) if repo else None
     candidates: set[str] = set()
     if repo_dir is not None and repo_dir.is_dir():
@@ -215,6 +219,7 @@ def tree_fingerprint(
         for rel in files:
             if (repo_dir / rel).exists():
                 candidates.add(rel)
+        candidates = set(filter_skipped(sorted(candidates), str(repo_dir)))
     digest = hashlib.sha1()
     for rel in sorted(candidates):
         target = (repo_dir / rel) if repo_dir is not None else Path(rel)
