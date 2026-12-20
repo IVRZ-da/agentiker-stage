@@ -105,6 +105,26 @@ def test_task_id_traversal_rejected(tmp_path):
     assert plan_escape["ok"] is False and "ungueltige" in plan_escape["error"]
 
 
+def test_cleanup_branch_error(monkeypatch, repo):
+    from stage import tool as tool_mod
+
+    result = call(op="start", task_id="t1", grade="S", repo=str(repo), worktree=True)
+    assert result["ok"] and result["worktree"]
+    assert call(op="abort", task_id="t1", reason="test")["status"] == "aborted"
+    original = tool_mod.git_cmd
+
+    def fake_git(repo_path, args, timeout=20.0):
+        if args[:2] == ["branch", "-D"]:
+            return 1, "branch locked"
+        return original(repo_path, args, timeout)
+
+    monkeypatch.setattr(tool_mod, "git_cmd", fake_git)
+    cleaned = call(op="cleanup", task_id="t1")
+    assert cleaned["ok"] is False and "branch nicht entfernbar" in cleaned["error"]
+    state = load_state(None, "t1")
+    assert state["worktree_branch"] == "stage/t1"
+
+
 def test_cleanup_op_removes_worktree(repo):
     result = call(op="start", task_id="t1", grade="S", repo=str(repo), worktree=True)
     assert result["ok"] and result["worktree"]

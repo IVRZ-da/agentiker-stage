@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.19] — 2026-12-19
+
+### Review-Testluecken geschlossen
+- `test_subagent_stop_parallel_nonce`: zwei aktive Review-Tasks mit unterschiedlichen Nonces; die
+  Antwort trifft nur den passenden Task, falscher Nonce wird ignoriert.
+- `test_review_pass_keeps_stale`: ein `pass` ueber `subagent_stop` raeumt ein vorhandenes `stale` nicht weg.
+- `test_gate_verify_detects_change_during_run`: Dateiaenderung waehrend des verify-Subprozesses wird rot.
+- `test_cleanup_branch_error`: `branch -D`-Fehler meldet `ok=false` und laesst `worktree_branch` stehen.
+
 ## [0.4.18] — 2026-12-19
 
 ### Default-Skip-Paths fuer Python-Caches

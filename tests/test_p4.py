@@ -156,6 +156,44 @@ def test_status_metrics_counts_history():
     assert metrics["gates_pass"] == 2
 
 
+def _review_ready_task(task_id: str, nonce: str):
+    state = create_state(task_id, grade="M")
+    state["stage"] = "review"
+    state["pending_review"] = {"nonce": nonce}
+    save_state(state)
+    return state
+
+
+def test_subagent_stop_parallel_nonce():
+    _review_ready_task("t1", "n-eins")
+    _review_ready_task("t2", "n-zwei")
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "nonce": "n-zwei", "findings": []}))
+    loaded1 = load_state(None, "t1")
+    loaded2 = load_state(None, "t2")
+    assert "review" not in (loaded1.get("gates") or {})
+    assert loaded1["pending_review"]["nonce"] == "n-eins"
+    assert loaded2["pending_review"] is None
+    assert loaded2["gates"]["review"]["status"] == "pass"
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "nonce": "n-falsch", "findings": []}))
+    assert load_state(None, "t1")["pending_review"]["nonce"] == "n-eins"
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "nonce": "n-eins", "findings": []}))
+    filled = load_state(None, "t1")
+    assert filled["pending_review"] is None
+    assert filled["gates"]["review"]["status"] == "pass"
+
+
+def test_review_pass_keeps_stale():
+    state = _review_ready("n1")
+    state["stale"] = True
+    state["stale_reason"] = "Datei-Edit nach Gate"
+    save_state(state)
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "nonce": "n1", "findings": []}))
+    loaded = load_state(None, "t1")
+    assert loaded["gates"]["review"]["status"] == "pass"
+    assert loaded["stale"] is True
+    assert loaded["stale_reason"] == "Datei-Edit nach Gate"
+
+
 # --- t3: op lesson ----------------------------------------------------------
 
 

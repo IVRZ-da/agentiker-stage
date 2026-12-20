@@ -176,6 +176,17 @@ def test_status_counts_metrics(repo):
     assert filtered["metrics"]["tasks"] == 1 and filtered["metrics"]["done"] == 1
 
 
+def test_gate_verify_detects_change_during_run(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"],
+         verify="echo more >> a.py")
+    (repo / "a.py").write_text("print('x')\n", encoding="utf-8")
+    assert call(op="gate", task_id="t1")["status"] == "pass"
+    call(op="advance", task_id="t1")
+    gate = call(op="gate", task_id="t1")
+    assert gate["status"] == "fail"
+    assert "waehrend des Gates" in gate["reason"] or "seit dem Gate" in gate["reason"]
+
+
 def test_status_not_truncated_by_limit():
     from stage.state import create_state, save_state
 
