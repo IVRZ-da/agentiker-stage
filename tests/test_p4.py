@@ -130,6 +130,32 @@ def test_subagent_stop_ignores_other_stages():
     assert not (task_dir(state) / "REVIEW.md").exists()
 
 
+def test_status_metrics_counts_history():
+    _review_ready("n1")
+    hooks.on_subagent_stop(child_summary=json.dumps({
+        "verdict": "changes", "nonce": "n1",
+        "findings": [{"file": "a.py", "line": 1, "severity": "high", "text": "Bug"}],
+    }))
+    loaded = load_state(None, "t1")
+    loaded["pending_review"] = {"nonce": "n2"}
+    save_state(loaded)
+    hooks.on_subagent_stop(child_summary=json.dumps({"verdict": "pass", "nonce": "n2", "findings": []}))
+    metrics = call(op="status")["metrics"]
+    assert metrics["review_changes"] == 1
+    assert metrics["gates_fail"] == 1
+    assert metrics["gates_pass"] == 1
+    # Legacy-State ohne counters: Endzustand zaehlt weiterhin.
+    legacy = create_state("legacy", grade="S")
+    legacy["gates"]["implement"] = {"status": "pass"}
+    legacy["gates"]["verify"] = {"status": "fail"}
+    legacy["review"] = {"verdict": "changes"}
+    save_state(legacy)
+    metrics = call(op="status")["metrics"]
+    assert metrics["review_changes"] == 2
+    assert metrics["gates_fail"] == 2
+    assert metrics["gates_pass"] == 2
+
+
 # --- t3: op lesson ----------------------------------------------------------
 
 

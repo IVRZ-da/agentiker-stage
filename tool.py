@@ -17,6 +17,7 @@ from .state import (
     StageError,
     add_history,
     bind_session,
+    bump_counter,
     create_state,
     list_states,
     load_active,
@@ -327,6 +328,7 @@ def _op_gate(args: dict) -> dict:
                 fresh["stale"] = False
                 fresh["stale_reason"] = None
         fresh.setdefault("gates", {})[stage] = final_entry
+        bump_counter(fresh, "gates_pass" if final_entry["status"] == "pass" else "gates_fail")
         return {"entry": final_entry, "task_id": fresh["task_id"], "stage": fresh["stage"]}
 
     result = update_state(plan_id, task_id, mutate=persist)
@@ -354,6 +356,7 @@ def _op_advance(args: dict) -> dict:
                 state["stale"] = False
                 state["stale_reason"] = None
                 state["gate_fingerprint"] = None
+                bump_counter(state, "gates_pass")
                 add_history(state, "force", state["stage"], state["stage"], force)
                 forced = True
         advance_state(state)

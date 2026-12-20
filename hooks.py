@@ -12,6 +12,7 @@ from .gates import allowed, check_gate, load_config, tree_fingerprint
 from .paths import task_dir
 from .state import (
     active_states,
+    bump_counter,
     load_active,
     now_iso,
     update_state,
@@ -267,6 +268,9 @@ def on_subagent_stop(**kwargs: Any) -> None:
                 entry["fingerprint"] = fingerprint
                 fresh["gate_fingerprint"] = fingerprint
             fresh.setdefault("gates", {})["review"] = entry
+            bump_counter(fresh, "gates_pass" if status == "pass" else "gates_fail")
+            if token == "changes":
+                bump_counter(fresh, "review_changes")
             fresh["review"] = {
                 "verdict": token, "findings": len(findings), "source": "subagent_stop",
                 "at": now_iso(),

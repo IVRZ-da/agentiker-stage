@@ -76,6 +76,20 @@ def add_history(
     })
 
 
+COUNTER_KEYS = ("gates_pass", "gates_fail", "review_changes")
+
+
+def bump_counter(state: dict, key: str, amount: int = 1) -> None:
+    """Kumulativer Zaehler fuer Ereignisse, die spaetere Gates ueberschreiben wuerden."""
+    if key not in COUNTER_KEYS:
+        raise StageError(f"unbekannter Counter {key!r}")
+    data = state.get("counters")
+    if not isinstance(data, dict):
+        data = {}
+        state["counters"] = data
+    data[key] = int(data.get(key) or 0) + int(amount)
+
+
 def validate_ids(plan_id: str | None = None, task_id: str | None = None) -> None:
     """Verhindert Pfad-Ausbruch ueber task_id/plan_id (nur einfache Pfad-Komponenten)."""
     for label, value in (("task_id", task_id), ("plan_id", plan_id)):
@@ -147,6 +161,9 @@ def validate_state(state: Any) -> None:
         raise StageError(f"State ungueltig: status {state['status']!r}")
     if not isinstance(state["stages"], list):
         raise StageError("State ungueltig: stages ist keine Liste")
+    counters = state.get("counters")
+    if counters is not None and not isinstance(counters, dict):
+        raise StageError("State ungueltig: counters ist kein Objekt")
     if list(state["stages"]) != stages_for(state["grade"]):
         raise StageError("State ungueltig: stages passt nicht zur grade")
     if state["stage"] not in state["stages"] and state["status"] == "active":
@@ -370,15 +387,23 @@ def status_metrics(states: list[dict]) -> dict:
         metrics["backs"] += int(state.get("backs") or 0)
         if state.get("stale"):
             metrics["stale"] += 1
-        for entry in (state.get("gates") or {}).values():
-            gate_status = (entry or {}).get("status") if isinstance(entry, dict) else None
-            if gate_status == "pass":
-                metrics["gates_pass"] += 1
-            elif gate_status == "fail":
-                metrics["gates_fail"] += 1
-        review = state.get("review") or {}
-        if isinstance(review, dict) and review.get("verdict") == "changes":
-            metrics["review_changes"] += 1
+        counters = state.get("counters")
+        if isinstance(counters, dict):
+            # Ab 0.4.17: kumulative Ereignisse; ein spaeterer pass ueberschreibt rote Gates nicht mehr.
+            metrics["gates_pass"] += int(counters.get("gates_pass") or 0)
+            metrics["gates_fail"] += int(counters.get("gates_fail") or 0)
+            metrics["review_changes"] += int(counters.get("review_changes") or 0)
+        else:
+            # Legacy-States ohne counters: Endzustand der Gates/Reviews ableiten.
+            for entry in (state.get("gates") or {}).values():
+                gate_status = (entry or {}).get("status") if isinstance(entry, dict) else None
+                if gate_status == "pass":
+                    metrics["gates_pass"] += 1
+                elif gate_status == "fail":
+                    metrics["gates_fail"] += 1
+            review = state.get("review") or {}
+            if isinstance(review, dict) and review.get("verdict") == "changes":
+                metrics["review_changes"] += 1
         for item in state.get("history") or []:
             if isinstance(item, dict) and item.get("by") == "force":
                 metrics["forced"] += 1

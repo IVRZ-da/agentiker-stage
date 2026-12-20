@@ -14,7 +14,7 @@ ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausna
 | `gate` | fuehrt das Gate der Stufe aus (Ergebnis + Evidence im State) |
 | `advance` | nur bei gruenem Gate und nicht-stale; letzte Stufe -> `done`; `force_reason="..."` erzwingt und loggt (`forced: true`) |
 | `back` | eine Stufe zurueck (`reason` noetig), max 2x pro Task; Default `review -> implement`, `target="<stufe>"` fuer jede fruehere Stufe |
-| `status` | alle States (Stufe, Gate, stale) + `metrics` (Status-Verteilung, Gates, backs, forced, stale); optional `status=active|done|aborted`, `plan_id=...` filtern |
+| `status` | alle States (Stufe, Gate, stale) + `metrics` (Status-Verteilung, kumulativ `gates_pass`/`gates_fail`/`review_changes`, backs, forced, stale); optional `status=active|done|aborted`, `plan_id=...` filtern |
 | `abort` | `reason` noetig; Status `aborted` |
 | `review` | erzeugt Delegate-Payload fuer Clean-Context-Review: `delegate_block` (tool_call-Block) + `REVIEW_PROMPT.md` |
 | `lesson` | Findings high/medium aus `REVIEW.md` -> `LESSON.md` + `skill_patch`-Text |

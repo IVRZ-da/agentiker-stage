@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.17] — 2026-12-19
+
+### Kumulative Metrics in `status`
+`state["counters"]` zaehlt `gates_pass`, `gates_fail` und `review_changes` als Ereignisse ueber den
+ganzen Task (Gate-Laeufe, force-Advance, Review-Verdicts ueber `subagent_stop`). Ein spaeterer
+gruener Gate-Lauf oder Review-`pass` ueberschreibt rote Zaehler nicht mehr. Legacy-States ohne
+`counters` werden weiterhin aus Gates/Review abgeleitet. Regressionstest:
+`test_status_metrics_counts_history`.
+
 ## [0.4.16] — 2026-12-19
 
 ### Abschluss der Haertungs-Serie 0.4.1–0.4.16
