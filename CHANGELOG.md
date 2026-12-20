@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.21] — 2026-12-20
+
+### Zusammenarbeit mit plan_follow (Phase 1, Bruecke)
+
+- `pre_llm_call` (Banner): eigenes Banner entfaellt, wenn der State eine `plan_id` traegt —
+  dort zeigt der plan_follow-Banner die Stage-Zeile. Manuelle States (plan_id None) behalten
+  es; `pre_verify` bleibt fuer alle aktiv.
+- Grade S Auto-Advance: ein gruenes Gate fuehrt automatisch zur naechsten Stufe (nach dem
+  `verify`-Gate also direkt `done`). M/L bleiben manuell. `op=gate` liefert zusaetzlich
+  `auto_advanced`, `task_status` und `stage` (nach dem Auto-Advance); das BRIEFING wird
+  aktualisiert.
+- Tests: tests/test_p6_auto_advance.py (5), test_hooks.py +3; bestehende S-Flow-Tests auf
+  Auto-Advance bzw. die manuelle M-Stufe umgestellt. Suite: 145 passed.
+
 ## [0.4.20] — 2026-12-19
 
 ### Abschluss der Restpunkte-Serie 0.4.17–0.4.20
