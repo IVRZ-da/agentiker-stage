@@ -1,5 +1,9 @@
 # agentiker-stage — Stage-Gate Single-Agent fuer Hermes
 
+> **Archiviert am 2026-12-20 (0.4.21):** Der Code lebt als Paket `plan_stage/` in
+> `agentiker-plan-follow` 0.6.0 weiter (Tool `stage` + Hooks laufen dort mit).
+> Dieses Plugin wird deaktiviert — Fixes gehoeren in `plan_follow/plan_stage/`.
+
 Ein Agent arbeitet eine feste Stufenfolge ab. Der Zwang kommt vom System (Stufe + Pflicht-Deliverable +
 ausfuehrbares Gate), nicht von einem Rollen-Prompt. Multi-Agent bleibt die Ausnahme (Clean-Context-Review).
 
