@@ -193,9 +193,10 @@ def validate_state(state: Any) -> None:
     if counters is not None:
         if not isinstance(counters, dict):
             raise StageError("State ungueltig: counters ist kein Objekt")
-        for key, value in counters.items():
-            if key not in COUNTER_KEYS:
-                raise StageError(f"State ungueltig: unbekannter Counter {key!r}")
+        for key in COUNTER_KEYS:
+            if key not in counters:
+                continue
+            value = counters[key]
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise StageError(f"State ungueltig: Counter {key!r} ist keine nichtnegative Zahl")
     if list(state["stages"]) != stages_for(state["grade"]):

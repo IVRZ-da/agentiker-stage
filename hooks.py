@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 from .brief import banner_text
-from .gates import allowed, check_gate, load_config, tree_fingerprint
+from .gates import allowed, check_gate, filter_skipped, load_config, tree_fingerprint
 from .paths import task_dir
 from .state import (
     active_states,
@@ -59,6 +60,11 @@ def _matches_changes(state: dict, changed_paths: Any) -> bool:
         return True
     if not files and not globs:
         return True
+    repo = state.get("repo") or ""
+    if repo:
+        changed_paths = filter_skipped([str(p) for p in changed_paths], repo)
+        if not changed_paths:
+            return False
     for path in changed_paths:
         text = str(path)
         if text in files or any(fnmatch.fnmatch(text, glob) for glob in globs):
@@ -156,11 +162,12 @@ def on_post_tool_call(**kwargs: Any) -> None:
                     files = fresh.get("files") or []
                     globs = fresh.get("globs") or []
                     has_decl = bool(files or globs)
+                    relevant_paths = [
+                        rel for rel in (_rel_in_repo(repo, raw) for raw in paths) if rel is not None
+                    ]
+                    relevant_paths = filter_skipped(relevant_paths, repo)
                     relevant = False
-                    for raw in paths:
-                        rel = _rel_in_repo(repo, raw)
-                        if rel is None:
-                            continue
+                    for rel in relevant_paths:
                         relevant = relevant or (allowed(rel, files, globs) if has_decl else True)
                     if not relevant:
                         return False
@@ -255,7 +262,8 @@ def on_subagent_stop(**kwargs: Any) -> None:
                 lines.append("Keine Findings.")
             path = task_dir(fresh) / "REVIEW.md"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            review_text = "\n".join(lines) + "\n"
+            path.write_text(review_text, encoding="utf-8")
             status, reason, evidence = check_gate(fresh, "review")
             entry = {"status": status, "reason": reason, "evidence": evidence, "at": now_iso(),
                      "by": "subagent_stop"}
@@ -272,6 +280,10 @@ def on_subagent_stop(**kwargs: Any) -> None:
             if token == "changes":
                 bump_counter(fresh, "review_changes")
             fresh.setdefault("gates", {})["review"] = entry
+            fresh["review_counted"] = {
+                "digest": hashlib.sha1(review_text.encode("utf-8")).hexdigest()[:12],
+                "verdict": token, "at": now_iso(),
+            }
             fresh["review"] = {
                 "verdict": token, "findings": len(findings), "source": "subagent_stop",
                 "at": now_iso(),

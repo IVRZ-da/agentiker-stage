@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import secrets
@@ -342,20 +343,40 @@ def _op_gate(args: dict) -> dict:
             and previous.get("by") == "subagent_stop"
             and previous.get("status") == final_entry["status"]
         )
-        if not duplicate:
+        review_kind: str | None = None
+        review_digest = ""
+        review_idempotent = False
+        if stage == "review":
+            try:
+                review_text = (task_dir(fresh) / "REVIEW.md").read_text(encoding="utf-8")
+            except OSError:
+                review_text = ""
+            review_kind, review_token = parse_verdict(review_text)
+            review_digest = hashlib.sha1(review_text.encode("utf-8")).hexdigest()[:12]
+            counted = fresh.get("review_counted")
+            review_idempotent = (
+                isinstance(counted, dict)
+                and counted.get("digest") == review_digest
+                and counted.get("verdict") == (review_kind or "unknown")
+            )
+        if not duplicate and not review_idempotent:
             bump_counter(fresh, "gates_pass" if final_entry["status"] == "pass" else "gates_fail")
             if stage == "review":
-                try:
-                    review_text = (task_dir(fresh) / "REVIEW.md").read_text(encoding="utf-8")
-                except OSError:
-                    review_text = ""
-                kind, token = parse_verdict(review_text)
                 fresh["review"] = {
-                    "verdict": kind or "unknown", "verdict_token": token,
+                    "verdict": review_kind or "unknown", "verdict_token": review_token,
                     "source": "gate", "at": now_iso(),
                 }
-                if kind == "changes":
-                    bump_counter(fresh, "review_changes")
+                if review_kind == "changes":
+                    existing = fresh.get("counters") if isinstance(fresh.get("counters"), dict) else {}
+                    counted = fresh.get("review_counted")
+                    legacy_seeded = (
+                        int(existing.get("review_changes") or 0) > 0 and not isinstance(counted, dict)
+                    )
+                    if not legacy_seeded:
+                        bump_counter(fresh, "review_changes")
+                fresh["review_counted"] = {
+                    "digest": review_digest, "verdict": review_kind or "unknown", "at": now_iso(),
+                }
         fresh.setdefault("gates", {})[stage] = final_entry
         return {"entry": final_entry, "task_id": fresh["task_id"], "stage": fresh["stage"]}
 

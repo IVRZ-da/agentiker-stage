@@ -144,6 +144,23 @@ def test_hooks_survive_corrupt_state():
     hooks.on_post_tool_call(tool_name="patch")      # darf nicht werfen
 
 
+def test_hooks_ignore_skip_paths(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("x\n", encoding="utf-8")
+    state = create_state("t1", grade="S", repo=str(repo), files=["a.py"], globs=["**/*"])
+    state["gates"]["verify"] = {"status": "pass"}
+    save_state(state)
+    cache = repo / "__pycache__"
+    cache.mkdir()
+    (cache / "x.pyc").write_bytes(b"x")
+    hooks.on_post_tool_call(tool_name="write_file", args={"path": str(cache / "x.pyc")})
+    assert load_state(None, "t1")["stale"] is False
+    assert hooks.on_pre_verify(changed_paths=["__pycache__/x.pyc"]) is None
+    hooks.on_post_tool_call(tool_name="write_file", args={"path": str(repo / "a.py")})
+    assert load_state(None, "t1")["stale"] is True
+
+
 def test_pre_llm_call_latency_under_5ms():
     _make_active()
     hooks.on_pre_llm_call()                          # warm
