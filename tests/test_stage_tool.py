@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from stage.paths import plans_dir
-from stage.state import load_state
+from stage.state import create_state, load_state, save_state
 from stage.tool import stage_tool
 
 
@@ -20,7 +20,14 @@ def test_unknown_op_returns_error():
     assert "Unbekannter op" in result["error"]
 
 
-def test_flow_s_start_current_gate_advance_done(repo):
+def _m_at_implement(repo) -> None:
+    """Grade M auf Stufe implement (manueller Flow; S wuerde per p1f auto-advancen)."""
+    state = create_state("t1", grade="M", repo=str(repo), files=["a.py"], verify="true")
+    state["stage"] = "implement"
+    save_state(state)
+
+
+def test_flow_s_start_current_gate_auto_advance_done(repo):
     started = call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
     assert started["ok"] and started["stage"] == "implement"
     (repo / "a.py").write_text("print('x')\n")
@@ -31,13 +38,14 @@ def test_flow_s_start_current_gate_advance_done(repo):
 
     gate = call(op="gate", task_id="t1")
     assert gate["status"] == "pass"
-    assert gate["next"] == "stage op=advance"
-    advanced = call(op="advance", task_id="t1")
-    assert advanced["stage"] == "verify" and advanced["status"] == "active"
+    assert gate["auto_advanced"] is True and gate["stage"] == "verify"
+    assert gate["task_status"] == "active"
+    assert gate["next"] == "auto-advanced auf 'verify' — stage op=gate"
 
-    assert call(op="gate", task_id="t1")["status"] == "pass"
-    done = call(op="advance", task_id="t1")
-    assert done["status"] == "done"
+    done = call(op="gate", task_id="t1")
+    assert done["status"] == "pass"
+    assert done["auto_advanced"] is True and done["task_status"] == "done"
+    assert done["next"] == "auto-advanced — Task done"
 
 
 def test_gate_fail_blocks_advance(repo):
@@ -127,14 +135,15 @@ def test_brief_writes_file_and_returns_text():
 
 
 def test_current_reports_stale_after_edit_with_verify_pass(repo):
-    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    # Grade M bleibt an der Stufe (S waere per p1f nach dem Gate schon done).
+    state = create_state("t1", grade="M", repo=str(repo), files=["a.py"], verify="true")
+    state["stage"] = "verify"
+    save_state(state)
     (repo / "a.py").write_text("print('x')\n")
-    call(op="gate", task_id="t1")
-    call(op="advance", task_id="t1")
-    call(op="gate", task_id="t1")
+    assert call(op="gate", task_id="t1")["status"] == "pass"
     (repo / "a.py").write_text("print('y')\n")
     current = call(op="current", task_id="t1")
-    assert current["stale"] is True
+    assert current["stale"] is True and current["stage"] == "verify"
 
 
 def test_status_lists_tasks():
@@ -259,7 +268,7 @@ def test_history_entries_normalized(repo):
 
 
 def test_next_op_gate_pass_suggests_advance(repo):
-    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    _m_at_implement(repo)
     (repo / "a.py").write_text("print('x')\n")
     first = call(op="next", task_id="t1")
     assert first["ok"] and first["next_op"] == "gate"
@@ -272,7 +281,7 @@ def test_next_op_gate_pass_suggests_advance(repo):
 
 
 def test_advance_returns_deliverable_next(repo):
-    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    _m_at_implement(repo)
     (repo / "a.py").write_text("print('x')\n")
     call(op="gate", task_id="t1")
     advanced = call(op="advance", task_id="t1")
@@ -335,7 +344,7 @@ def test_handoff_writes_file():
 
 
 def test_ops_default_to_active_task(repo):
-    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    _m_at_implement(repo)
     (repo / "a.py").write_text("print('x')\n")
     assert call(op="current")["task_id"] == "t1"
     assert call(op="gate")["status"] == "pass"
@@ -352,7 +361,7 @@ def test_missing_task_returns_error():
 
 
 def test_back_moves_stage_and_requires_reason(repo):
-    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    _m_at_implement(repo)
     (repo / "a.py").write_text("print('x')\n")
     assert call(op="gate", task_id="t1")["status"] == "pass"
     assert call(op="advance", task_id="t1")["stage"] == "verify"
@@ -360,8 +369,11 @@ def test_back_moves_stage_and_requires_reason(repo):
     assert missing["ok"] is False and "reason" in missing["error"]
     result = call(op="back", task_id="t1", reason="verify rot")
     assert result["ok"] and result["stage"] == "implement" and result["backs"] == 1
+    # M hat vor implement noch understand
     first = call(op="back", task_id="t1", reason="nochmal")
-    assert first["ok"] is False and "erste" in first["error"]
+    assert first["ok"] and first["stage"] == "understand"
+    second = call(op="back", task_id="t1", reason="nochmal2")
+    assert second["ok"] is False and "erste" in second["error"]
 
 
 def test_back_limit_two(repo):

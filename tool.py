@@ -371,14 +371,41 @@ def _op_gate(args: dict) -> dict:
                     "digest": review_digest, "verdict": review_kind or "unknown", "at": now_iso(),
                 }
         fresh.setdefault("gates", {})[stage] = final_entry
-        return {"entry": final_entry, "task_id": fresh["task_id"], "stage": fresh["stage"]}
+        # p1f: Grade S laeuft bei gruenem Gate automatisch weiter (kein
+        # manuelles advance). M/L bleiben manuell — dort ist der Stufenwechsel
+        # der gewollte Kontext-Rollover.
+        auto_advanced = False
+        if (
+            final_entry["status"] == "pass"
+            and not fresh.get("stale")
+            and str(fresh.get("grade") or "") == "S"
+            and fresh.get("status") == "active"
+        ):
+            advance_state(fresh)
+            auto_advanced = True
+        return {
+            "entry": final_entry, "task_id": fresh["task_id"],
+            "stage": fresh["stage"], "stage_before": stage,
+            "task_status": fresh["status"], "auto_advanced": auto_advanced,
+        }
 
     result = update_state(plan_id, task_id, mutate=persist)
     entry = result["entry"]
+    if result["auto_advanced"]:
+        if result["task_status"] == "active":
+            _write_brief(load_state(plan_id, task_id))
+            next_hint = f"auto-advanced auf {result['stage']!r} — stage op=gate"
+        else:
+            next_hint = f"auto-advanced — Task {result['task_status']}"
+    elif entry["status"] == "pass":
+        next_hint = "stage op=advance"
+    else:
+        next_hint = "Ursache fixen, Gate erneut"
     return {
         "ok": True, "op": "gate", "task_id": result["task_id"], "stage": result["stage"],
         "status": entry["status"], "reason": entry["reason"], "evidence": entry["evidence"],
-        "next": "stage op=advance" if entry["status"] == "pass" else "Ursache fixen, Gate erneut",
+        "auto_advanced": result["auto_advanced"], "task_status": result["task_status"],
+        "next": next_hint,
     }
 
 
