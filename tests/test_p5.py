@@ -41,4 +41,4 @@ def test_stage_json_valid():
     assert data.get("strictness") in ("off", "warn", "enforce")
     assert isinstance(data.get("skip_paths", []), list)
     assert ".stage.json" in data["skip_paths"]
-    assert (ROOT / "skills" / "SKILL.md").is_file()
+    # Archiviert 2026-12-20: Skill liegt in plan_follow/references/plan_stage.md.
