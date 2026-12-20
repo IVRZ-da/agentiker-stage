@@ -3,10 +3,19 @@
 ## [0.4.20] — 2026-12-19
 
 ### Abschluss der Restpunkte-Serie 0.4.17–0.4.20
-- Volle Suite grun (126 Tests), Coverage 95 % gesamt; unabhaengiges Gesamt-Review ueber 0.4.16..HEAD.
+- Volle Suite grun (130 Tests), Coverage 95 % gesamt (94,7 %); unabhaengiges Gesamt-Review ueber 0.4.16..HEAD.
 - `docs/MESSUNG.md` mit kumulativen Metrics aktualisiert (`gates_pass=6`, `gates_fail=1`,
-  `review_changes=1`), Messlauf-Befunde 1 und 2 als erledigt markiert.
+  `review_changes=1`, Dauer 0,97 s), Messlauf-Befunde 1 und 2 als erledigt markiert.
 - Live-Deploy 0.4.20 (`plugin-deploy stage`), Live-Version geprueft.
+
+### Gesamt-Review-Befunde eingearbeitet
+- Default-Skips greifen auch verschachtelt (`**/__pycache__/**`, `**/.pytest_cache/**` u. a.) und
+  werden im Fingerprint/stale-Pfad (`tree_fingerprint`, `refresh_stale`) angewandt.
+- Counter-Migration: erster `bump_counter` seedet Legacy-Bestand aus `gates`/`review`; leere oder
+  fehlende `counters` fallen weiter auf die Legacy-Ableitung zurueck; ungueltige Counter-Werte
+  lehnt `validate_state` ab (Status crasht nicht mehr an kaputten States).
+- `force_reason` zaehlt nicht mehr als `gates_pass` (forced bleibt eigener Zaehler);
+  Review-Gate wird bei identischer Evidence ueber Hook + `op=gate` nicht doppelt gezaehlt.
 
 ## [0.4.19] — 2026-12-19
 

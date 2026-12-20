@@ -46,10 +46,14 @@ def parse_verdict(text: str) -> tuple[str | None, str | None]:
 _CONFIG_DEFAULTS = {"strictness": "warn", "grade": "", "verify": "", "skip_paths": []}
 DEFAULT_SKIP_PATHS = (
     "__pycache__/**",
+    "**/__pycache__/**",
     "*.pyc",
     ".pytest_cache/**",
+    "**/.pytest_cache/**",
     ".ruff_cache/**",
+    "**/.ruff_cache/**",
     ".mypy_cache/**",
+    "**/.mypy_cache/**",
 )
 
 
@@ -82,6 +86,14 @@ def load_config(repo: str | None) -> dict:
             merged.append(text)
     cfg["skip_paths"] = merged
     return cfg
+
+
+def filter_skipped(paths: list[str], repo: str | None) -> list[str]:
+    """Filtert Pfade gegen `skip_paths` der Repo-Config (inkl. DEFAULT_SKIP_PATHS)."""
+    skip = [str(p) for p in load_config(repo).get("skip_paths") or []]
+    if not skip:
+        return list(paths)
+    return [p for p in paths if not any(fnmatch.fnmatch(p, pat) for pat in skip)]
 
 
 def _git(repo: str, args: list[str], timeout: float = 20.0) -> tuple[int, str]:
@@ -190,7 +202,7 @@ def tree_fingerprint(
     repo_dir = Path(repo) if repo else None
     candidates: set[str] = set()
     if repo_dir is not None and repo_dir.is_dir():
-        candidates.update(changed_paths(str(repo_dir), base_head))
+        candidates.update(filter_skipped(changed_paths(str(repo_dir), base_head), str(repo_dir)))
         for glob in globs:
             for path in repo_dir.rglob("*"):
                 if not path.is_file():
@@ -258,10 +270,7 @@ def _implement_gate(state: dict) -> tuple[str, str, dict]:
         return "fail", "repo fehlt oder ungueltig (stage op=start repo=...)", {}
     files = state.get("files") or []
     globs = state.get("globs") or []
-    changed = changed_paths(repo, state.get("base_head"))
-    skip = [str(p) for p in load_config(repo).get("skip_paths") or []]
-    if skip:
-        changed = [p for p in changed if not any(fnmatch.fnmatch(p, pat) for pat in skip)]
+    changed = filter_skipped(changed_paths(repo, state.get("base_head")), repo)
     if not files and not globs:
         if changed:
             return "pass", "keine Pfad-Beschraenkung deklariert", {"changed": changed[:20]}

@@ -194,6 +194,36 @@ def test_review_pass_keeps_stale():
     assert loaded["stale_reason"] == "Datei-Edit nach Gate"
 
 
+def test_status_metrics_counts_history_migration():
+    from stage.state import bump_counter
+
+    legacy = create_state("legacy2", grade="S")
+    legacy["gates"]["implement"] = {"status": "pass"}
+    legacy["gates"]["verify"] = {"status": "pass"}
+    legacy["review"] = {"verdict": "changes"}
+    save_state(legacy)
+    loaded = load_state(None, "legacy2")
+    bump_counter(loaded, "gates_fail")
+    save_state(loaded)
+    metrics = call(op="status")["metrics"]
+    assert metrics["gates_pass"] == 2
+    assert metrics["gates_fail"] == 1
+    assert metrics["review_changes"] == 1
+
+
+def test_status_metrics_rejects_bad_counters():
+    from stage.state import StageError as StateError
+
+    bad = create_state("bad", grade="S")
+    bad["counters"] = {"gates_pass": "x"}
+    try:
+        save_state(bad)
+    except StateError as exc:
+        assert "Counter" in str(exc)
+    else:
+        raise AssertionError("validierung hat kaputte counters akzeptiert")
+
+
 # --- t3: op lesson ----------------------------------------------------------
 
 

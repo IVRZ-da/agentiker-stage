@@ -21,10 +21,10 @@ Scratch-Repo (`/home/jo/.hermes/cache/scratch/stage_messlauf_run`), kein Produkt
 
 ## Messwerte
 
-- Dauer: 1,12 s; 16 Plugin-Ops inklusive abschliessendem `status` (keine Modell-Latenz).
+- Dauer: 0,97 s; 16 Plugin-Ops inklusive abschliessendem `status` (keine Modell-Latenz).
 - Endzustand: `status=done`, `backs=1`, Gates `understand/implement/verify/review=pass`.
 - `status`-Metrics am Ende (kumulativ seit 0.4.17): `gates_pass=6`, `gates_fail=1`, `review_changes=1`.
-- Tests: 126 passed; Coverage 95 % gesamt (94,7 %; gates 87 %, hooks 89 %, state 92 %, tool 92 %, brief 100 %).
+- Tests: 130 passed; Coverage 95 % gesamt (94,7 %; gates 87 %, hooks 89 %, state 91 %, tool 92 %, brief 100 %).
 
 ## Ergebnis
 

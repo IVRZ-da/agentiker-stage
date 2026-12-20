@@ -187,6 +187,16 @@ def test_gate_verify_detects_change_during_run(repo):
     assert "waehrend des Gates" in gate["reason"] or "seit dem Gate" in gate["reason"]
 
 
+def test_force_advance_not_counted_as_gate_pass(repo):
+    call(op="start", task_id="t1", grade="S", repo=str(repo), files=["a.py"], verify="true")
+    (repo / "a.py").write_text("print('x')\n", encoding="utf-8")
+    forced = call(op="advance", task_id="t1", force_reason="Hotfix")
+    assert forced["ok"] and forced["forced"] is True
+    metrics = call(op="status")["metrics"]
+    assert metrics["gates_pass"] == 0 and metrics["gates_fail"] == 0
+    assert metrics["forced"] == 1
+
+
 def test_status_not_truncated_by_limit():
     from stage.state import create_state, save_state
 

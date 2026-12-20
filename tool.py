@@ -327,8 +327,15 @@ def _op_gate(args: dict) -> dict:
                 fresh["gate_fingerprint"] = entry.get("fingerprint")
                 fresh["stale"] = False
                 fresh["stale_reason"] = None
+        previous = (fresh.get("gates") or {}).get(stage)
+        duplicate = (
+            isinstance(previous, dict)
+            and previous.get("status") == final_entry["status"]
+            and previous.get("evidence") == (final_entry.get("evidence") or {})
+        )
+        if not duplicate:
+            bump_counter(fresh, "gates_pass" if final_entry["status"] == "pass" else "gates_fail")
         fresh.setdefault("gates", {})[stage] = final_entry
-        bump_counter(fresh, "gates_pass" if final_entry["status"] == "pass" else "gates_fail")
         return {"entry": final_entry, "task_id": fresh["task_id"], "stage": fresh["stage"]}
 
     result = update_state(plan_id, task_id, mutate=persist)
@@ -356,7 +363,6 @@ def _op_advance(args: dict) -> dict:
                 state["stale"] = False
                 state["stale_reason"] = None
                 state["gate_fingerprint"] = None
-                bump_counter(state, "gates_pass")
                 add_history(state, "force", state["stage"], state["stage"], force)
                 forced = True
         advance_state(state)

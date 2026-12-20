@@ -61,14 +61,25 @@ def test_implement_gate_globs(repo):
 
 
 def test_default_skips_ignore_pycache(repo):
+    pkg = repo / "pkg"
+    pkg.mkdir()
+    (pkg / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", "pkg/mod.py")
+    git(repo, "commit", "-q", "-m", "pkg")
     state = _mk(repo=repo, files=["a.py"])
     (repo / "a.py").write_text("print('x')\n", encoding="utf-8")
     cache = repo / "__pycache__"
     cache.mkdir()
     (cache / "a.cpython-313.pyc").write_bytes(b"x")
+    nested = pkg / "__pycache__"
+    nested.mkdir()
+    (nested / "mod.cpython-313.pyc").write_bytes(b"x")
     pytest_cache = repo / ".pytest_cache" / "v"
     pytest_cache.mkdir(parents=True)
     (pytest_cache / "nodeids").write_text("[]\n", encoding="utf-8")
+    nested_pytest = pkg / ".pytest_cache" / "v"
+    nested_pytest.mkdir(parents=True)
+    (nested_pytest / "nodeids").write_text("[]\n", encoding="utf-8")
     (repo / "stray.pyc").write_bytes(b"x")
     status, _, evidence = gates.check_gate(state, "implement")
     assert status == "pass"
@@ -79,6 +90,28 @@ def test_default_skips_ignore_pycache(repo):
         for item in changed
     )
     assert "__pycache__/**" in gates.load_config(str(repo))["skip_paths"]
+    assert "**/__pycache__/**" in gates.load_config(str(repo))["skip_paths"]
+
+
+def test_default_skips_verify_cache_not_stale(repo):
+    pkg = repo / "pkg"
+    pkg.mkdir()
+    (pkg / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", "pkg/mod.py")
+    git(repo, "commit", "-q", "-m", "pkg")
+    cmd = "mkdir -p pkg/__pycache__ && echo x > pkg/__pycache__/mod.pyc"
+    state = _mk("verify", repo=repo, verify=cmd, files=["a.py"])
+    (repo / "a.py").write_text("print('x')\n", encoding="utf-8")
+    status, _, _ = gates.check_gate(state, "verify")
+    assert status == "pass"
+    raw = gates.changed_paths(str(repo), None)
+    assert any("__pycache__" in item for item in raw)
+    assert not any("__pycache__" in item for item in gates.filter_skipped(raw, str(repo)))
+    fingerprint = gates.tree_fingerprint(
+        str(repo), state["files"], state["globs"], state["base_head"],
+    )
+    state["gate_fingerprint"] = fingerprint
+    assert gates.refresh_stale(state) is False
 
 
 def test_config_skip_paths_extends_defaults(repo):
