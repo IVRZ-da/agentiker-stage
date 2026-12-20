@@ -170,3 +170,22 @@ def test_pre_llm_call_latency_under_5ms():
         assert hooks.on_pre_llm_call() is not None
     avg_ms = (time.perf_counter() - start) * 1000 / runs
     assert avg_ms < 5.0, f"pre_llm_call avg {avg_ms:.2f} ms"
+
+
+def test_pre_llm_call_silent_for_plan_bound_state():
+    """p1e: plan-gebundene States (plan_id gesetzt) zeigt der plan_follow-Banner."""
+    _make_active(plan_id="2026-12-20-plan-1")
+    assert hooks.on_pre_llm_call(session_id="x") is None
+
+
+def test_pre_llm_call_banner_bleibt_fuer_manuelle_states():
+    """Gegenprobe: manuelle States (plan_id None) behalten das Stage-Banner."""
+    _make_active()
+    text = hooks.on_pre_llm_call(session_id="x")
+    assert text and "[STAGE 1/2 implement]" in text
+
+
+def test_pre_verify_bleibt_fuer_plan_gebundene_states_aktiv():
+    """p1e unterdrueckt nur das Banner, nicht den pre_verify-Nudge."""
+    _make_active(plan_id="2026-12-20-plan-1", files=["a.py"])
+    assert isinstance(hooks.on_pre_verify(changed_paths=["a.py"]), dict)

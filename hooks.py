@@ -84,6 +84,10 @@ def on_pre_llm_call(**kwargs: Any) -> str | None:
             return None
         if load_config(state.get("repo")).get("strictness") == "off":
             return None
+        # Phase 1 (docs/STAGE_BRIDGE.md, p1e): plan-gebundene States zeigt der
+        # plan_follow-Banner (dortige Stage-Zeile) — hier kein zweites Banner.
+        if state.get("plan_id"):
+            return None
         return banner_text(state)
     except Exception:
         return None
