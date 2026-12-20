@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.20] — 2026-12-19
+
+### Abschluss der Restpunkte-Serie 0.4.17–0.4.20
+- Volle Suite grun (126 Tests), Coverage 95 % gesamt; unabhaengiges Gesamt-Review ueber 0.4.16..HEAD.
+- `docs/MESSUNG.md` mit kumulativen Metrics aktualisiert (`gates_pass=6`, `gates_fail=1`,
+  `review_changes=1`), Messlauf-Befunde 1 und 2 als erledigt markiert.
+- Live-Deploy 0.4.20 (`plugin-deploy stage`), Live-Version geprueft.
+
 ## [0.4.19] — 2026-12-19
 
 ### Review-Testluecken geschlossen
