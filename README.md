@@ -69,7 +69,7 @@ stage op=start  task_id=l1 grade=L repo=/pfad/zum/repo files=["README.md","CHANG
 | `strictness` | `off` (keine Hooks) · `warn` (Default: Banner/Nudge/stale) · `enforce` (`pre_verify` antwortet `decision: block`) |
 | `grade` | Default-Grade fuer `start` ohne `grade` |
 | `verify` | Fallback-Verify-Command, wenn der Task keinen hat |
-| `skip_paths` | Globs (z. B. `*.lock`, `.stage.json`), die das implement-Gate aus `changed` filtert |
+| `skip_paths` | Globs (z. B. `*.lock`, `.stage.json`), die das implement-Gate aus `changed` filtert; eingebaute Defaults fuer Python-Caches (`__pycache__/**`, `*.pyc`, `.pytest_cache/**`, `.ruff_cache/**`, `.mypy_cache/**`) bleiben immer aktiv |
 
 
 ## Worktree-Ownership

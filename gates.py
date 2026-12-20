@@ -44,12 +44,22 @@ def parse_verdict(text: str) -> tuple[str | None, str | None]:
 
 
 _CONFIG_DEFAULTS = {"strictness": "warn", "grade": "", "verify": "", "skip_paths": []}
+DEFAULT_SKIP_PATHS = (
+    "__pycache__/**",
+    "*.pyc",
+    ".pytest_cache/**",
+    ".ruff_cache/**",
+    ".mypy_cache/**",
+)
 
 
 def load_config(repo: str | None) -> dict:
-    """Repo-Config `<repo>/.stage.json` (optional): strictness, grade, verify, skip_paths."""
+    """Repo-Config `<repo>/.stage.json` (optional): strictness, grade, verify, skip_paths.
+
+    `skip_paths` erweitert die eingebauten DEFAULT_SKIP_PATHS (Python-Caches), ersetzt sie nicht.
+    """
     defaults = dict(_CONFIG_DEFAULTS)
-    defaults["skip_paths"] = []
+    defaults["skip_paths"] = list(DEFAULT_SKIP_PATHS)
     if not repo or not Path(repo).is_dir():
         return defaults
     path = Path(repo) / ".stage.json"
@@ -64,8 +74,13 @@ def load_config(repo: str | None) -> dict:
     cfg.update({k: v for k, v in data.items() if k in _CONFIG_DEFAULTS})
     if cfg["strictness"] not in ("off", "warn", "enforce"):
         cfg["strictness"] = "warn"
-    if not isinstance(cfg["skip_paths"], list):
-        cfg["skip_paths"] = []
+    extra = cfg["skip_paths"] if isinstance(cfg["skip_paths"], list) else []
+    merged: list[str] = []
+    for pattern in [*DEFAULT_SKIP_PATHS, *extra]:
+        text = str(pattern)
+        if text and text not in merged:
+            merged.append(text)
+    cfg["skip_paths"] = merged
     return cfg
 
 

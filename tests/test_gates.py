@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,34 @@ def test_implement_gate_globs(repo):
     state = _mk(repo=repo, globs=["*.py"])
     (repo / "a.py").write_text("print('x')\n")
     assert gates.check_gate(state, "implement")[0] == "pass"
+
+
+def test_default_skips_ignore_pycache(repo):
+    state = _mk(repo=repo, files=["a.py"])
+    (repo / "a.py").write_text("print('x')\n", encoding="utf-8")
+    cache = repo / "__pycache__"
+    cache.mkdir()
+    (cache / "a.cpython-313.pyc").write_bytes(b"x")
+    pytest_cache = repo / ".pytest_cache" / "v"
+    pytest_cache.mkdir(parents=True)
+    (pytest_cache / "nodeids").write_text("[]\n", encoding="utf-8")
+    (repo / "stray.pyc").write_bytes(b"x")
+    status, _, evidence = gates.check_gate(state, "implement")
+    assert status == "pass"
+    changed = evidence["changed"]
+    assert "a.py" in changed
+    assert not any(
+        "__pycache__" in item or ".pytest_cache" in item or item.endswith(".pyc")
+        for item in changed
+    )
+    assert "__pycache__/**" in gates.load_config(str(repo))["skip_paths"]
+
+
+def test_config_skip_paths_extends_defaults(repo):
+    (repo / ".stage.json").write_text(json.dumps({"skip_paths": ["*.lock"]}), encoding="utf-8")
+    cfg = gates.load_config(str(repo))
+    assert {"__pycache__/**", "*.pyc", ".pytest_cache/**"} <= set(cfg["skip_paths"])
+    assert "*.lock" in cfg["skip_paths"]
 
 
 def test_implement_gate_fails_without_change(repo):

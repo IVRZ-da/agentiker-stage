@@ -36,7 +36,8 @@ Befunde fuer die naechste Runde:
 
 1. `verify` mit Python erzeugt `__pycache__/`; ohne `.gitignore`/`skip_paths` blockierte das
    `implement`-Gate mit Offender `__pycache__/` (im Messlauf erst nach `.gitignore` im Initial-Commit
-   gruen). Vorschlag: Default-Skips fuer `__pycache__`, `.pytest_cache` oder Hinweis im Briefing.
+   gruen). Erledigt in 0.4.18: Default-Skips fuer `__pycache__/**`, `*.pyc`, `.pytest_cache/**`,
+   `.ruff_cache/**`, `.mypy_cache/**`; `skip_paths` aus `.stage.json` erweitert die Defaults.
 2. `metrics` zaehlt nur den Endzustand: das zwischenzeitlich rote Review (`changes`) erscheint als
    `review_changes=0`, weil der spaetere `pass` `state.review`/`gates.review` ueberschreibt. Vorschlag:
    Zaehler in der History (z. B. `counts.review_changes`, `gates_fail_total`) mitfuehren.

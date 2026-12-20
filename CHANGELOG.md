@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.18] — 2026-12-19
+
+### Default-Skip-Paths fuer Python-Caches
+`gates.load_config` liefert immer `DEFAULT_SKIP_PATHS` (`__pycache__/**`, `*.pyc`, `.pytest_cache/**`,
+`.ruff_cache/**`, `.mypy_cache/**`); `skip_paths` aus `.stage.json` erweitert die Liste statt sie zu
+ersetzen. Damit blockiert `verify` mit Python das `implement`-Gate nicht mehr ueber erzeugte Cache-
+Verzeichnisse. Regressionstests: `test_default_skips_ignore_pycache`,
+`test_config_skip_paths_extends_defaults`.
+
 ## [0.4.17] — 2026-12-19
 
 ### Kumulative Metrics in `status`
